@@ -42,7 +42,16 @@ app.use('/api', apiLimiter);
 
 // Separate limiters so a burst of registration attempts can't lock out
 // someone trying to log in from the same IP, and vice versa.
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 60, standardHeaders: true, legacyHeaders: false, handler: rateLimitHandler });
+// Only failed logins count (skipSuccessfulRequests), so normal users are never
+// blocked, while password guessing from one IP is stopped after 10 misses.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: rateLimitHandler,
+});
 const registerLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, handler: rateLimitHandler });
 app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth/register', registerLimiter);
