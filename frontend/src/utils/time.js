@@ -9,6 +9,11 @@ export function todayInTz(timeZone = DEFAULT_TIMEZONE) {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 
+/** 'YYYY-MM-DD' of an instant as seen in the given timezone. */
+export function dateInTz(value, timeZone = DEFAULT_TIMEZONE) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
+}
+
 export function formatTime(value, timeZone = DEFAULT_TIMEZONE) {
   return new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone });
 }

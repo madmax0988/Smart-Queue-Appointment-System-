@@ -2,6 +2,31 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import client, { getErrorMessage } from '../api/client';
 import { getSocket, onSocketChange } from '../store/socketStore';
+import { statusLabel } from '../utils/status';
+
+// What the customer should do right now, derived from their queue entry.
+function turnBanner(status) {
+  if (!status) return null;
+  if (status.status === 'IN_SERVICE' || status.status === 'CALLED') {
+    return { tone: 'bg-green-600 text-white', title: "It's your turn!", body: 'Please proceed to the counter now.' };
+  }
+  if (status.status === 'WAITING' && status.position === 1) {
+    return { tone: 'bg-amber-100 text-amber-900', title: "You're next", body: 'Please be ready — you will be called shortly.' };
+  }
+  if (status.status === 'SKIPPED') {
+    return { tone: 'bg-amber-100 text-amber-900', title: 'You were skipped', body: 'Please check in with the front desk to rejoin the queue.' };
+  }
+  if (status.status === 'NO_SHOW') {
+    return { tone: 'bg-red-100 text-red-800', title: 'Marked as no-show', body: 'You can book a new appointment if you still need to be seen.' };
+  }
+  if (status.status === 'COMPLETED') {
+    return { tone: 'bg-slate-100 text-slate-700', title: 'Visit completed', body: 'Thank you!' };
+  }
+  if (status.status === 'CANCELLED') {
+    return { tone: 'bg-slate-100 text-slate-700', title: 'Appointment cancelled', body: '' };
+  }
+  return null;
+}
 
 export default function QueueTracking() {
   const { appointmentId } = useParams();
@@ -69,8 +94,15 @@ export default function QueueTracking() {
       <Link to="/dashboard" className="text-sm text-brand-600 hover:underline">&larr; Back to dashboard</Link>
       <h1 className="mt-4 mb-6 text-2xl font-semibold">Live queue status</h1>
 
-      {error && <p className="text-sm text-red-600">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       {!status && !error && <p className="text-sm text-slate-500">Loading queue status…</p>}
+
+      {status && turnBanner(status) && (
+        <div role="status" data-testid="turn-banner" className={`mb-4 rounded-xl px-4 py-3 ${turnBanner(status).tone}`}>
+          <p className="text-lg font-semibold">{turnBanner(status).title}</p>
+          {turnBanner(status).body && <p className="text-sm">{turnBanner(status).body}</p>}
+        </div>
+      )}
 
       {status && (
         <div className="card">
@@ -88,7 +120,7 @@ export default function QueueTracking() {
           <div className="mt-6 grid grid-cols-2 gap-6 text-center">
             <div>
               <p className="text-xs uppercase tracking-wide text-slate-400">Status</p>
-              <p className="mt-1 font-medium">{status.status}</p>
+              <p className="mt-1 font-medium">{statusLabel(status.status)}</p>
             </div>
             <div>
               <p className="text-xs uppercase tracking-wide text-slate-400">People ahead</p>
@@ -96,10 +128,12 @@ export default function QueueTracking() {
             </div>
           </div>
 
-          <div className="mt-6 rounded-lg bg-brand-50 p-4 text-center">
-            <p className="text-xs uppercase tracking-wide text-brand-600">Estimated wait</p>
-            <p className="mt-1 text-2xl font-bold text-brand-700">{status.estimatedWaitMinutes} min</p>
-          </div>
+          {status.status === 'WAITING' && (
+            <div className="mt-6 rounded-lg bg-brand-50 p-4 text-center">
+              <p className="text-xs uppercase tracking-wide text-brand-600">Estimated wait</p>
+              <p className="mt-1 text-2xl font-bold text-brand-700">{status.estimatedWaitMinutes} min</p>
+            </div>
+          )}
           <p className="mt-4 text-center text-xs text-slate-400">Estimate only — updates live as the queue moves.</p>
         </div>
       )}
