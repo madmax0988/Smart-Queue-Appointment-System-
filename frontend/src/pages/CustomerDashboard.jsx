@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import client, { getErrorMessage } from '../api/client';
 import ChatWidget from '../components/ChatWidget';
+import { formatDate, formatDateTime } from '../utils/time';
 
 const STATUS_STYLES = {
   CONFIRMED: 'bg-green-100 text-green-700',
@@ -71,7 +72,7 @@ export default function CustomerDashboard() {
                 <span className={`badge ${STATUS_STYLES[a.status]}`}>{a.status}</span>
               </div>
               <p className="text-sm text-slate-500">{a.service.organization.name}</p>
-              <p className="text-sm text-slate-500">{new Date(a.slot.startTime).toLocaleString()}</p>
+              <p className="text-sm text-slate-500">{formatDateTime(a.slot.startTime, a.service.organization.timezone)}</p>
               {a.queueEntry && <p className="mt-1 text-sm font-medium text-brand-700">Token {a.queueEntry.tokenLabel}</p>}
             </div>
             <div className="flex flex-col gap-2">
@@ -92,7 +93,7 @@ export default function CustomerDashboard() {
               <div key={a.id} className="card flex items-center justify-between py-3">
                 <div>
                   <span className="font-medium">{a.service.name}</span>
-                  <span className="ml-2 text-sm text-slate-500">{new Date(a.slot.startTime).toLocaleDateString()}</span>
+                  <span className="ml-2 text-sm text-slate-500">{formatDate(a.slot.startTime, a.service.organization.timezone)}</span>
                 </div>
                 <span className={`badge ${STATUS_STYLES[a.status]}`}>{a.status}</span>
               </div>

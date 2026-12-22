@@ -1,7 +1,8 @@
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
-const { buildQueueSnapshot, startOfDay, reindexPositions } = require('../services/queue.service');
+const { buildQueueSnapshot, reindexPositions, QUEUE_ORDER } = require('../services/queue.service');
+const { startOfZonedDay } = require('../utils/timezone');
 const { notify, emitQueueUpdate, emitToUser } = require('../services/notification.service');
 const { canTransition } = require('../services/queueTransitions');
 
@@ -18,10 +19,10 @@ async function ensureStaffCanAccessService(user, serviceId, tx = prisma) {
 const getByService = asyncHandler(async (req, res) => {
   const { serviceId } = req.params;
   const { date } = req.query;
-  const service = await prisma.service.findUnique({ where: { id: serviceId } });
+  const service = await prisma.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
   if (!service) throw new AppError('Service not found', 404);
 
-  const day = startOfDay(date || new Date());
+  const day = startOfZonedDay(date || new Date(), service.organization.timezone);
   const queue = await prisma.queue.findUnique({ where: { serviceId_queueDate: { serviceId, queueDate: day } } });
   if (!queue) return res.json({ success: true, data: { queueId: null, nowServing: null, waitingCount: 0, entries: [] } });
 
@@ -60,8 +61,11 @@ const callNext = asyncHandler(async (req, res) => {
   const { serviceId } = req.params;
   await ensureStaffCanAccessService(req.user, serviceId);
 
+  const serviceForDay = await prisma.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
+  if (!serviceForDay) throw new AppError('Service not found', 404);
+
   const result = await prisma.$transaction(async (tx) => {
-    const day = startOfDay(new Date());
+    const day = startOfZonedDay(new Date(), serviceForDay.organization.timezone);
     const queue = await tx.queue.findUnique({ where: { serviceId_queueDate: { serviceId, queueDate: day } } });
     if (!queue) throw new AppError('No active queue for today', 404);
 
@@ -73,7 +77,7 @@ const callNext = asyncHandler(async (req, res) => {
 
     const next = await tx.queueEntry.findFirst({
       where: { queueId: queue.id, status: 'WAITING' },
-      orderBy: { tokenNumber: 'asc' },
+      orderBy: QUEUE_ORDER,
       include: { appointment: true },
     });
     if (!next) return { queueId: queue.id, called: null, completed: currentlyServing };

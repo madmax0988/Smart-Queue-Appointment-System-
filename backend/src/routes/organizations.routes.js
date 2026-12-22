@@ -3,6 +3,7 @@ const { z } = require('zod');
 const validate = require('../middleware/validate');
 const { authenticate, authorize } = require('../middleware/auth');
 const ctrl = require('../controllers/organizations.controller');
+const { isValidTimeZone } = require('../utils/timezone');
 
 const router = express.Router();
 
@@ -12,6 +13,7 @@ const orgSchema = z.object({
     description: z.string().max(1000).optional(),
     address: z.string().max(300).optional(),
     operatingHours: z.string().max(200).optional(),
+    timezone: z.string().refine(isValidTimeZone, 'Must be a valid IANA timezone, e.g. Asia/Kolkata').optional(),
   }),
 });
 

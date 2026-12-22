@@ -1,9 +1,6 @@
 import { useEffect, useState } from 'react';
 import client, { getErrorMessage } from '../api/client';
-
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
+import { DEFAULT_TIMEZONE, todayInTz } from '../utils/time';
 
 export default function AdminDashboard() {
   const [tab, setTab] = useState('analytics');
@@ -67,7 +64,7 @@ function Analytics() {
 function Organizations() {
   const [orgs, setOrgs] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState({ name: '', description: '', address: '', operatingHours: '' });
+  const [form, setForm] = useState({ name: '', description: '', address: '', operatingHours: '', timezone: DEFAULT_TIMEZONE });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -83,7 +80,7 @@ function Organizations() {
     setSubmitting(true);
     try {
       await client.post('/organizations', form);
-      setForm({ name: '', description: '', address: '', operatingHours: '' });
+      setForm({ name: '', description: '', address: '', operatingHours: '', timezone: DEFAULT_TIMEZONE });
       load();
     } catch (err) {
       setError(getErrorMessage(err));
@@ -101,6 +98,10 @@ function Organizations() {
           <input className="input" placeholder="Description" disabled={submitting} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
           <input className="input" placeholder="Address" disabled={submitting} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
           <input className="input" placeholder="Operating hours" disabled={submitting} value={form.operatingHours} onChange={(e) => setForm({ ...form, operatingHours: e.target.value })} />
+          <div>
+            <input className="input" placeholder="Timezone (e.g. Asia/Kolkata)" required disabled={submitting} value={form.timezone} onChange={(e) => setForm({ ...form, timezone: e.target.value.trim() })} />
+            <p className="mt-1 text-xs text-slate-400">IANA name. Slot hours and queue days follow this timezone.</p>
+          </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <button className="btn-primary w-full" type="submit" disabled={submitting}>{submitting ? 'Creating…' : 'Create'}</button>
         </form>
@@ -113,7 +114,7 @@ function Organizations() {
           {orgs.map((o) => (
             <div key={o.id} className="card py-3">
               <p className="font-medium">{o.name}</p>
-              <p className="text-sm text-slate-500">{o.services.length} service(s)</p>
+              <p className="text-sm text-slate-500">{o.services.length} service(s) · {o.timezone}</p>
             </div>
           ))}
         </div>
@@ -274,7 +275,7 @@ function Staff() {
 
 function SlotGenerator() {
   const [services, setServices] = useState([]);
-  const [form, setForm] = useState({ serviceId: '', date: todayISO(), startHour: 9, endHour: 17 });
+  const [form, setForm] = useState({ serviceId: '', date: todayInTz(), startHour: 9, endHour: 17 });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);

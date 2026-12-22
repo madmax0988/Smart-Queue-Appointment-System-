@@ -27,9 +27,15 @@ async function bookAppointment(userId, serviceId, slotId) {
     `;
     if (!lockedSlot) throw new AppError('Appointment slot not found', 404);
     if (lockedSlot.serviceId !== serviceId) throw new AppError('Slot does not belong to the given service', 400);
+    if (new Date(lockedSlot.endTime) <= new Date()) {
+      throw new AppError('This time slot has already passed. Please choose a later slot.', 409);
+    }
     if (lockedSlot.bookedCount >= lockedSlot.capacity) {
       throw new AppError('This time slot is fully booked. Please choose another slot.', 409);
     }
+
+    const service = await tx.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
+    if (!service) throw new AppError('Service not found', 404);
 
     const existing = await tx.appointment.findFirst({
       where: { userId, slotId, status: { in: ['CONFIRMED', 'PENDING'] } },
@@ -39,14 +45,18 @@ async function bookAppointment(userId, serviceId, slotId) {
     await tx.appointmentSlot.update({ where: { id: slotId }, data: { bookedCount: { increment: 1 } } });
     const appointment = await tx.appointment.create({ data: { userId, serviceId, slotId, status: 'CONFIRMED' } });
 
-    const queue = await getOrCreateQueue(tx, serviceId, lockedSlot.startTime);
+    const queue = await getOrCreateQueue(tx, serviceId, lockedSlot.startTime, service.organization.timezone);
     await tx.$executeRaw`SELECT * FROM "Queue" WHERE id = ${queue.id} FOR UPDATE`;
     const { tokenNumber, tokenLabel, position } = await generateNextToken(tx, queue.id);
-    const queueEntry = await tx.queueEntry.create({
+    let queueEntry = await tx.queueEntry.create({
       data: { queueId: queue.id, appointmentId: appointment.id, tokenNumber, tokenLabel, position },
     });
+    // The new entry may belong before existing ones (earlier slot time), so
+    // renumber and report the real position.
+    await reindexPositions(tx, queue.id);
+    queueEntry = await tx.queueEntry.findUnique({ where: { id: queueEntry.id } });
 
-    return { appointment, queueEntry, service: await tx.service.findUnique({ where: { id: serviceId } }) };
+    return { appointment, queueEntry, service };
   });
 
   await afterCommit('book:notify', () =>
@@ -107,7 +117,7 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
   const result = await prisma.$transaction(async (tx) => {
     const appointment = await tx.appointment.findUnique({
       where: { id: appointmentId },
-      include: { queueEntry: true, service: true },
+      include: { queueEntry: true, service: { include: { organization: true } } },
     });
     if (!appointment) throw new AppError('Appointment not found', 404);
     if (appointment.userId !== userId && role === 'CUSTOMER') {
@@ -116,10 +126,17 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
     if (['CANCELLED', 'COMPLETED'].includes(appointment.status)) {
       throw new AppError('This appointment cannot be rescheduled', 400);
     }
+    if (appointment.queueEntry && ['IN_SERVICE', 'COMPLETED'].includes(appointment.queueEntry.status)) {
+      throw new AppError('This appointment is already being served and cannot be rescheduled', 409);
+    }
+    if (newSlotId === appointment.slotId) {
+      throw new AppError('You are already booked in this slot. Choose a different one.', 400);
+    }
 
     const [newSlot] = await tx.$queryRaw`SELECT * FROM "AppointmentSlot" WHERE id = ${newSlotId} FOR UPDATE`;
     if (!newSlot) throw new AppError('New slot not found', 404);
     if (newSlot.serviceId !== appointment.serviceId) throw new AppError('New slot must be for the same service', 400);
+    if (new Date(newSlot.endTime) <= new Date()) throw new AppError('That time slot has already passed.', 409);
     if (newSlot.bookedCount >= newSlot.capacity) throw new AppError('New slot is fully booked', 409);
 
     await tx.appointmentSlot.update({ where: { id: newSlotId }, data: { bookedCount: { increment: 1 } } });
@@ -128,7 +145,7 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
     const updated = await tx.appointment.update({ where: { id: appointmentId }, data: { slotId: newSlotId, status: 'CONFIRMED' } });
 
     const oldQueueId = appointment.queueEntry?.queueId;
-    const queue = await getOrCreateQueue(tx, appointment.serviceId, newSlot.startTime);
+    const queue = await getOrCreateQueue(tx, appointment.serviceId, newSlot.startTime, appointment.service.organization.timezone);
     await tx.$executeRaw`SELECT * FROM "Queue" WHERE id = ${queue.id} FOR UPDATE`;
     const { tokenNumber, tokenLabel, position } = await generateNextToken(tx, queue.id);
 
@@ -151,6 +168,8 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
     if (oldQueueId && oldQueueId !== queue.id) {
       await reindexPositions(tx, oldQueueId);
     }
+    await reindexPositions(tx, queue.id);
+    queueEntry = await tx.queueEntry.findUnique({ where: { id: queueEntry.id } });
 
     return { appointment: updated, queueEntry, service: appointment.service, oldQueueId };
   });

@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
+const { computeAverageWaitMinutes } = require('../services/waitTime.service');
 
 const createStaff = asyncHandler(async (req, res) => {
   const { name, email, password, serviceIds = [] } = req.body;
@@ -62,17 +63,14 @@ const analytics = asyncHandler(async (req, res) => {
 
   const completedEntries = await prisma.queueEntry.findMany({
     where: { status: 'COMPLETED', calledAt: { not: null }, queue: { service: serviceFilter } },
-    select: { calledAt: true, createdAt: true },
+    select: { calledAt: true, appointment: { select: { slot: { select: { startTime: true } } } } },
     take: 500,
     orderBy: { calledAt: 'desc' },
   });
 
-  const avgWaitMinutes = completedEntries.length
-    ? Math.round(
-        completedEntries.reduce((sum, e) => sum + (e.calledAt.getTime() - e.createdAt.getTime()) / 60000, 0) /
-          completedEntries.length
-      )
-    : 0;
+  const avgWaitMinutes = computeAverageWaitMinutes(
+    completedEntries.map((e) => ({ calledAt: e.calledAt, slotStart: e.appointment.slot.startTime }))
+  );
 
   res.json({
     success: true,

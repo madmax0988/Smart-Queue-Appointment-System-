@@ -79,6 +79,9 @@ model Organization {
   description    String?
   address        String?
   operatingHours String?
+  // IANA zone (e.g. "Asia/Kolkata"). Slot days, queue days and "today" are all
+  // computed in this zone, never the server's.
+  timezone       String   @default("Asia/Kolkata")
   services       Service[]
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt

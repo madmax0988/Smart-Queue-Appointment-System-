@@ -2,23 +2,23 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import client, { getErrorMessage } from '../api/client';
 import ChatWidget from '../components/ChatWidget';
-
-function todayISO() {
-  return new Date().toISOString().slice(0, 10);
-}
+import { DEFAULT_TIMEZONE, formatTime, todayInTz } from '../utils/time';
 
 export default function Booking() {
   const [organizations, setOrganizations] = useState([]);
   const [orgId, setOrgId] = useState('');
   const [services, setServices] = useState([]);
   const [serviceId, setServiceId] = useState('');
-  const [date, setDate] = useState(todayISO());
+  const [date, setDate] = useState(todayInTz());
   const [slots, setSlots] = useState([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [booking, setBooking] = useState(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
   const navigate = useNavigate();
+
+  // Dates and slot times follow the selected organization's timezone.
+  const timeZone = organizations.find((o) => o.id === orgId)?.timezone || DEFAULT_TIMEZONE;
 
   useEffect(() => {
     client.get('/organizations').then(({ data }) => setOrganizations(data.data)).catch((err) => setError(getErrorMessage(err)));
@@ -77,7 +77,12 @@ export default function Booking() {
       <div className="card space-y-4">
         <div>
           <label className="label">Organization</label>
-          <select className="input" value={orgId} onChange={(e) => { setOrgId(e.target.value); setServiceId(''); }}>
+          <select className="input" value={orgId} onChange={(e) => {
+              const next = organizations.find((o) => o.id === e.target.value);
+              setOrgId(e.target.value);
+              setServiceId('');
+              setDate(todayInTz(next?.timezone));
+            }}>
             <option value="">Select an organization</option>
             {organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
@@ -96,14 +101,15 @@ export default function Booking() {
         {serviceId && (
           <div>
             <label className="label">Date</label>
-            <input type="date" className="input" value={date} min={todayISO()} onChange={(e) => setDate(e.target.value)} />
+            <input type="date" className="input" value={date} min={todayInTz(timeZone)} onChange={(e) => setDate(e.target.value)} />
           </div>
         )}
       </div>
 
       {serviceId && (
         <div className="mt-6">
-          <h2 className="mb-3 text-lg font-semibold">Available time slots</h2>
+          <h2 className="mb-1 text-lg font-semibold">Available time slots</h2>
+          <p className="mb-3 text-xs text-slate-400">Times shown in {timeZone.replace('_', ' ')} time.</p>
           {loadingSlots && <p className="text-sm text-slate-500">Loading slots…</p>}
           {!loadingSlots && slots.length === 0 && <p className="text-sm text-slate-500">No slots available for this date. Try another date.</p>}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -114,9 +120,9 @@ export default function Booking() {
                 onClick={() => handleBook(slot.id)}
                 className="rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm shadow-sm hover:border-brand-500 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <div className="font-medium">{new Date(slot.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
+                <div className="font-medium">{formatTime(slot.startTime, timeZone)}</div>
                 <div className="text-xs text-slate-400">
-                  {booking === slot.id ? 'Booking…' : slot.availableCapacity > 0 ? `${slot.availableCapacity} open` : 'Full'}
+                  {booking === slot.id ? 'Booking…' : slot.isPast ? 'Passed' : slot.availableCapacity > 0 ? `${slot.availableCapacity} open` : 'Full'}
                 </div>
               </button>
             ))}

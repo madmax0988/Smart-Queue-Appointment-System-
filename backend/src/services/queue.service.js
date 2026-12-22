@@ -1,20 +1,24 @@
-const AppError = require('../utils/AppError');
-const { estimateWaitMinutes } = require('./waitTime.service');
-
-function startOfDay(date) {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
-}
+const { estimateWaitMinutes, remainingForInService } = require('./waitTime.service');
+const { startOfZonedDay, DEFAULT_TIMEZONE } = require('../utils/timezone');
 
 /**
- * Gets or creates today's queue for a service, inside an existing transaction.
- * Uses an atomic upsert on the unique(serviceId, queueDate) constraint so two
- * concurrent bookings for the first slot of the day can't both try to insert
- * the same row (which would otherwise surface as an unhandled P2002 error).
+ * The one ordering used everywhere a queue is read or numbered: customers are
+ * served by the time of their booked slot first, then by token (booking order)
+ * within the same slot. Ordering by token alone would let someone who booked a
+ * 4 pm slot first be called ahead of a 9 am customer.
  */
-async function getOrCreateQueue(tx, serviceId, queueDate) {
-  const day = startOfDay(queueDate);
+const QUEUE_ORDER = [{ appointment: { slot: { startTime: 'asc' } } }, { tokenNumber: 'asc' }];
+
+const ACTIVE_STATUSES = ['WAITING', 'CALLED', 'IN_SERVICE'];
+
+/**
+ * Gets or creates the queue for a service on the (organization-local) day that
+ * contains `queueDate`, inside an existing transaction. Uses an atomic upsert
+ * on unique(serviceId, queueDate) so two concurrent bookings for the first slot
+ * of the day can't both try to insert the same row (P2002).
+ */
+async function getOrCreateQueue(tx, serviceId, queueDate, timezone = DEFAULT_TIMEZONE) {
+  const day = startOfZonedDay(queueDate, timezone);
   return tx.queue.upsert({
     where: { serviceId_queueDate: { serviceId, queueDate: day } },
     create: { serviceId, queueDate: day },
@@ -24,8 +28,8 @@ async function getOrCreateQueue(tx, serviceId, queueDate) {
 
 /**
  * Concurrency-safe token generation. Must be called within a transaction that
- * has already locked the parent Queue row (see appointments.controller.js,
- * which uses `SELECT ... FOR UPDATE` via $queryRaw before calling this).
+ * has already locked the parent Queue row (`SELECT ... FOR UPDATE`, see
+ * appointments.service.js) before calling this.
  */
 async function generateNextToken(tx, queueId) {
   const queue = await tx.queue.update({
@@ -34,24 +38,26 @@ async function generateNextToken(tx, queueId) {
   });
   const tokenNumber = queue.lastToken;
   const waitingCount = await tx.queueEntry.count({
-    where: { queueId, status: { in: ['WAITING', 'CALLED', 'IN_SERVICE'] } },
+    where: { queueId, status: { in: ACTIVE_STATUSES } },
   });
   return {
     tokenNumber,
     tokenLabel: `A-${tokenNumber}`,
+    // Provisional; the caller runs reindexPositions() after inserting the entry.
     position: waitingCount + 1,
   };
 }
 
 async function buildQueueSnapshot(prisma, queueId, averageServiceMinutes) {
   const entries = await prisma.queueEntry.findMany({
-    where: { queueId, status: { in: ['WAITING', 'CALLED', 'IN_SERVICE'] } },
-    orderBy: { tokenNumber: 'asc' },
+    where: { queueId, status: { in: ACTIVE_STATUSES } },
+    orderBy: QUEUE_ORDER,
     include: { appointment: { include: { user: true, service: true } } },
   });
 
   const inService = entries.find((e) => e.status === 'IN_SERVICE');
   const waiting = entries.filter((e) => e.status !== 'IN_SERVICE');
+  const inServiceRemaining = inService ? remainingForInService(inService.calledAt, averageServiceMinutes) : null;
 
   return {
     queueId,
@@ -63,22 +69,30 @@ async function buildQueueSnapshot(prisma, queueId, averageServiceMinutes) {
       status: entry.status,
       position: idx + 1,
       estimatedWaitMinutes: estimateWaitMinutes({
-        peopleAhead: idx + (inService ? 1 : 0),
+        peopleAhead: idx,
         averageServiceMinutes,
+        inServiceRemainingMinutes: inServiceRemaining,
       }),
       customerName: entry.appointment.user.name,
     })),
   };
 }
 
+/**
+ * Persists each waiting entry's 1-based position in the shared queue order
+ * (same numbering the snapshot reports: the person being served is excluded).
+ */
 async function reindexPositions(tx, queueId) {
   const entries = await tx.queueEntry.findMany({
-    where: { queueId, status: 'WAITING' },
-    orderBy: { tokenNumber: 'asc' },
+    where: { queueId, status: { in: ['WAITING', 'CALLED'] } },
+    orderBy: QUEUE_ORDER,
+    select: { id: true, position: true },
   });
   for (let i = 0; i < entries.length; i += 1) {
-    await tx.queueEntry.update({ where: { id: entries[i].id }, data: { position: i + 1 } });
+    if (entries[i].position !== i + 1) {
+      await tx.queueEntry.update({ where: { id: entries[i].id }, data: { position: i + 1 } });
+    }
   }
 }
 
-module.exports = { getOrCreateQueue, generateNextToken, buildQueueSnapshot, reindexPositions, startOfDay };
+module.exports = { QUEUE_ORDER, getOrCreateQueue, generateNextToken, buildQueueSnapshot, reindexPositions };
