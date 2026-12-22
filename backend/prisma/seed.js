@@ -24,6 +24,16 @@ async function main() {
     create: { name: 'Casey Customer', email: 'customer@smartqueue.dev', passwordHash, role: 'CUSTOMER' },
   });
 
+  // Idempotent: re-running the seed must not create a duplicate organization.
+  const existingOrg = await prisma.organization.findFirst({
+    where: { name: 'Riverside General Clinic' },
+    include: { services: true },
+  });
+  if (existingOrg) {
+    console.log('Seed data already present; nothing to do.');
+    return;
+  }
+
   const org = await prisma.organization.create({
     data: {
       name: 'Riverside General Clinic',

@@ -33,7 +33,8 @@ const dbAvailable = !!process.env.DATABASE_URL;
   });
 
   afterAll(async () => {
-    await prisma.organization.deleteMany({ where: { id: { in: [orgIst.id, orgNy.id] } } });
+    // Also removes any org a failing assertion may have let through (e.g. the bad-timezone one).
+    await prisma.organization.deleteMany({ where: { OR: [{ id: { in: [orgIst.id, orgNy.id] } }, { name: { endsWith: String(stamp) } }] } });
     await prisma.user.deleteMany({ where: { email: { endsWith: `-${stamp}@test.dev` } } });
     await prisma.$disconnect();
   });
