@@ -1,6 +1,7 @@
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
+const { countActiveUpcoming } = require('../services/activeAppointments');
 
 const list = asyncHandler(async (req, res) => {
   const organizations = await prisma.organization.findMany({
@@ -34,6 +35,14 @@ const update = asyncHandler(async (req, res) => {
 const remove = asyncHandler(async (req, res) => {
   const existing = await prisma.organization.findUnique({ where: { id: req.params.id } });
   if (!existing) throw new AppError('Organization not found', 404);
+  // Deleting cascades to services, slots and bookings, so never do it silently.
+  const active = await countActiveUpcoming({ organizationId: req.params.id });
+  if (active > 0) {
+    throw new AppError(
+      `Cannot delete: ${active} upcoming appointment(s) are still booked. Cancel or complete them first.`,
+      409
+    );
+  }
   await prisma.organization.delete({ where: { id: req.params.id } });
   res.json({ success: true, data: null });
 });

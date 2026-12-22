@@ -18,7 +18,9 @@ const serviceSchema = z.object({
 
 const idParamSchema = z.object({ params: z.object({ id: z.string().uuid() }) });
 const listQuerySchema = z.object({ query: z.object({ organizationId: z.string().uuid().optional() }) });
-const updateSchema = z.object({ params: z.object({ id: z.string().uuid() }), body: serviceSchema.shape.body.partial() });
+// A service stays in its organization: its slots and queues follow that org's timezone.
+const { organizationId: _org, ...editableFields } = serviceSchema.shape.body.shape;
+const updateSchema = z.object({ params: z.object({ id: z.string().uuid() }), body: z.object(editableFields).partial().strict() });
 
 router.get('/', validate(listQuerySchema), ctrl.list);
 router.get('/mine', authenticate, authorize('STAFF', 'ADMIN'), ctrl.listMine);

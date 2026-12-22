@@ -49,6 +49,47 @@ const assignStaff = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: assignment });
 });
 
+const findStaffOr404 = async (id) => {
+  const staff = await prisma.user.findUnique({ where: { id } });
+  // Admins and customers are never editable through the staff endpoints.
+  if (!staff || staff.role !== 'STAFF') throw new AppError('Staff member not found', 404);
+  return staff;
+};
+
+const updateStaff = asyncHandler(async (req, res) => {
+  const staff = await findStaffOr404(req.params.id);
+  const { name, email, password } = req.body;
+  const data = {};
+  if (name !== undefined) data.name = name;
+  if (email !== undefined && email !== staff.email) {
+    const taken = await prisma.user.findUnique({ where: { email } });
+    if (taken) throw new AppError('An account with this email already exists', 409);
+    data.email = email;
+  }
+  if (password !== undefined) data.passwordHash = await bcrypt.hash(password, 12);
+
+  const updated = await prisma.user.update({ where: { id: staff.id }, data });
+  // A password reset signs the person out everywhere.
+  if (password !== undefined) await prisma.refreshToken.deleteMany({ where: { userId: staff.id } });
+
+  res.json({ success: true, data: { id: updated.id, name: updated.name, email: updated.email, role: updated.role } });
+});
+
+const deleteStaff = asyncHandler(async (req, res) => {
+  const staff = await findStaffOr404(req.params.id);
+  await prisma.user.delete({ where: { id: staff.id } }); // assignments and tokens cascade
+  res.json({ success: true, data: null });
+});
+
+const unassignStaff = asyncHandler(async (req, res) => {
+  await findStaffOr404(req.params.id);
+  const { count } = await prisma.staffAssignment.deleteMany({
+    where: { staffId: req.params.id, serviceId: req.params.serviceId },
+  });
+  if (count === 0) throw new AppError('That service is not assigned to this staff member', 404);
+  res.json({ success: true, data: null });
+});
+
 const analytics = asyncHandler(async (req, res) => {
   const { organizationId } = req.query;
   const serviceFilter = organizationId ? { organizationId } : {};
@@ -85,4 +126,4 @@ const analytics = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { createStaff, listStaff, assignStaff, analytics };
+module.exports = { createStaff, listStaff, assignStaff, updateStaff, deleteStaff, unassignStaff, analytics };

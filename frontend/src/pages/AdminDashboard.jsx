@@ -112,10 +112,25 @@ function Organizations() {
           {loading && <p className="text-sm text-slate-500">Loading organizations…</p>}
           {!loading && orgs.length === 0 && <p className="text-sm text-slate-500">No organizations yet.</p>}
           {orgs.map((o) => (
-            <div key={o.id} className="card py-3">
+            <ManagedRow
+              key={o.id}
+              noun="organization"
+              name={o.name}
+              fields={[
+                { key: 'name', label: 'Name', required: true },
+                { key: 'description', label: 'Description' },
+                { key: 'address', label: 'Address' },
+                { key: 'operatingHours', label: 'Operating hours' },
+                { key: 'timezone', label: 'Timezone (IANA)', required: true, help: 'Changing this moves slot hours and queue days for this organization.' },
+              ]}
+              initial={o}
+              onSave={async (values) => { await client.patch(`/organizations/${o.id}`, values); load(); }}
+              onDelete={async () => { await client.delete(`/organizations/${o.id}`); load(); }}
+              deleteWarning={`This also deletes its ${o.services.length} service(s), slots and history.`}
+            >
               <p className="font-medium">{o.name}</p>
               <p className="text-sm text-slate-500">{o.services.length} service(s) · {o.timezone}</p>
-            </div>
+            </ManagedRow>
           ))}
         </div>
       </div>
@@ -178,10 +193,24 @@ function Services() {
           {loading && <p className="text-sm text-slate-500">Loading services…</p>}
           {!loading && services.length === 0 && <p className="text-sm text-slate-500">No services yet.</p>}
           {services.map((s) => (
-            <div key={s.id} className="card py-3">
+            <ManagedRow
+              key={s.id}
+              noun="service"
+              name={s.name}
+              fields={[
+                { key: 'name', label: 'Name', required: true },
+                { key: 'description', label: 'Description' },
+                { key: 'durationMinutes', label: 'Duration (min)', type: 'number', min: 5, max: 480, help: 'Applies to slots generated from now on.' },
+                { key: 'capacityPerSlot', label: 'Capacity per slot', type: 'number', min: 1, max: 100, help: 'Applies to slots generated from now on.' },
+              ]}
+              initial={s}
+              onSave={async (values) => { await client.patch(`/services/${s.id}`, values); load(); }}
+              onDelete={async () => { await client.delete(`/services/${s.id}`); load(); }}
+              deleteWarning="This also deletes its slots, queues and appointment history."
+            >
               <p className="font-medium">{s.name}</p>
               <p className="text-sm text-slate-500">{s.organization.name} · {s.durationMinutes} min · capacity {s.capacityPerSlot}</p>
-            </div>
+            </ManagedRow>
           ))}
         </div>
       </div>
@@ -262,10 +291,23 @@ function Staff() {
           {loading && <p className="text-sm text-slate-500">Loading staff…</p>}
           {!loading && staff.length === 0 && <p className="text-sm text-slate-500">No staff accounts yet.</p>}
           {staff.map((s) => (
-            <div key={s.id} className="card py-3">
+            <ManagedRow
+              key={s.id}
+              noun="staff account"
+              name={s.name}
+              fields={[
+                { key: 'name', label: 'Name', required: true },
+                { key: 'email', label: 'Email', type: 'email', required: true },
+                { key: 'password', label: 'New password (optional)', type: 'password', minLength: 8, optional: true, help: 'Leave blank to keep the current password. Setting one signs them out everywhere.' },
+              ]}
+              initial={{ ...s, password: '' }}
+              onSave={async (values) => { await client.patch(`/admin/staff/${s.id}`, values); load(); }}
+              onDelete={async () => { await client.delete(`/admin/staff/${s.id}`); load(); }}
+              deleteWarning="They will no longer be able to sign in."
+            >
               <p className="font-medium">{s.name} <span className="text-xs text-slate-400">{s.email}</span></p>
-              <p className="text-sm text-slate-500">{s.staffAssignments.map((a) => a.service.name).join(', ') || 'No services assigned'}</p>
-            </div>
+              <StaffServices staff={s} allServices={services} onChange={load} />
+            </ManagedRow>
           ))}
         </div>
       </div>
@@ -320,6 +362,162 @@ function SlotGenerator() {
         {message && <p className="text-sm text-green-600">{message}</p>}
         <button className="btn-primary w-full" type="submit" disabled={submitting}>{submitting ? 'Generating…' : 'Generate'}</button>
       </form>
+    </div>
+  );
+}
+
+
+/**
+ * One list item with inline Edit and Delete. Delete needs a second, explicit
+ * click and shows the server's reason if it is refused (e.g. upcoming bookings).
+ */
+function ManagedRow({ noun, name, fields, initial, onSave, onDelete, deleteWarning, children }) {
+  const [mode, setMode] = useState('view'); // view | edit | confirm
+  const [values, setValues] = useState({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const start = (next) => {
+    setError('');
+    if (next === 'edit') setValues(Object.fromEntries(fields.map((f) => [f.key, initial[f.key] ?? ''])));
+    setMode(next);
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const payload = {};
+      for (const f of fields) {
+        const v = values[f.key];
+        if (f.optional && (v === '' || v == null)) continue; // untouched optional field
+        payload[f.key] = f.type === 'number' ? Number(v) : typeof v === 'string' ? v.trim() : v;
+      }
+      await onSave(payload);
+      setMode('view');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await onDelete();
+    } catch (err) {
+      setError(getErrorMessage(err));
+      setBusy(false);
+    }
+  };
+
+  if (mode === 'edit') {
+    return (
+      <form onSubmit={save} className="card space-y-3 py-3">
+        {fields.map((f) => (
+          <div key={f.key}>
+            <label className="label" htmlFor={`${noun}-${f.key}-${name}`}>{f.label}</label>
+            <input
+              id={`${noun}-${f.key}-${name}`}
+              className="input"
+              type={f.type || 'text'}
+              min={f.min}
+              max={f.max}
+              minLength={f.minLength}
+              required={f.required}
+              disabled={busy}
+              autoComplete={f.type === 'password' ? 'new-password' : undefined}
+              value={values[f.key] ?? ''}
+              onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
+            />
+            {f.help && <p className="mt-1 text-xs text-slate-400">{f.help}</p>}
+          </div>
+        ))}
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        <div className="flex gap-2">
+          <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" disabled={busy} onClick={() => start('view')}>Cancel</button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <div className="card py-3">
+      {children}
+      {mode === 'confirm' ? (
+        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3" role="alertdialog" aria-label={`Confirm deleting ${name}`}>
+          <p className="text-sm text-red-800">Delete {noun} <strong>{name}</strong>? {deleteWarning}</p>
+          {error && <p role="alert" className="mt-2 text-sm font-medium text-red-700">{error}</p>}
+          <div className="mt-2 flex gap-2">
+            <button type="button" className="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60" disabled={busy} onClick={remove}>
+              {busy ? 'Deleting…' : 'Yes, delete'}
+            </button>
+            <button type="button" className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm" disabled={busy} onClick={() => start('view')}>Keep</button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 flex gap-3 text-sm">
+          <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => start('edit')} aria-label={`Edit ${name}`}>Edit</button>
+          <button type="button" className="font-medium text-red-600 hover:underline" onClick={() => start('confirm')} aria-label={`Delete ${name}`}>Delete</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StaffServices({ staff, allServices, onChange }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const assignedIds = new Set(staff.staffAssignments.map((a) => a.serviceId));
+  const available = allServices.filter((s) => !assignedIds.has(s.id));
+
+  const run = async (fn) => {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+      onChange();
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {staff.staffAssignments.length === 0 && <span className="text-sm text-slate-500">No services assigned</span>}
+        {staff.staffAssignments.map((a) => (
+          <span key={a.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 py-0.5 pl-2.5 pr-1 text-xs text-slate-700">
+            {a.service.name}
+            <button
+              type="button"
+              disabled={busy}
+              aria-label={`Remove ${a.service.name} from ${staff.name}`}
+              className="rounded-full px-1.5 text-slate-500 hover:bg-slate-200 hover:text-red-600"
+              onClick={() => run(() => client.delete(`/admin/staff/${staff.id}/services/${a.serviceId}`))}
+            >×</button>
+          </span>
+        ))}
+      </div>
+      {available.length > 0 && (
+        <select
+          className="input mt-2 max-w-xs py-1 text-sm"
+          aria-label={`Assign a service to ${staff.name}`}
+          disabled={busy}
+          value=""
+          onChange={(e) => e.target.value && run(() => client.post('/admin/staff/assign', { staffId: staff.id, serviceId: e.target.value }))}
+        >
+          <option value="">+ Assign a service…</option>
+          {available.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      )}
+      {error && <p role="alert" className="mt-1 text-sm text-red-600">{error}</p>}
     </div>
   );
 }
