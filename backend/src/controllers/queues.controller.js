@@ -3,6 +3,7 @@ const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { buildQueueSnapshot, startOfDay, reindexPositions } = require('../services/queue.service');
 const { notify, emitQueueUpdate, emitToUser } = require('../services/notification.service');
+const { canTransition } = require('../services/queueTransitions');
 
 async function ensureStaffCanAccessService(user, serviceId, tx = prisma) {
   if (user.role === 'ADMIN') return;
@@ -104,23 +105,34 @@ const updateEntryStatus = asyncHandler(async (req, res) => {
   const { status } = req.body;
   await ensureStaffCanAccessService(req.user, serviceId);
 
-  const validTransitions = ['SKIPPED', 'CANCELLED', 'WAITING', 'COMPLETED'];
-  if (!validTransitions.includes(status)) throw new AppError('Invalid status transition', 400);
-
   const entry = await prisma.$transaction(async (tx) => {
-    const existing = await tx.queueEntry.findUnique({ where: { id: entryId }, include: { appointment: true } });
-    if (!existing) throw new AppError('Queue entry not found', 404);
-
-    const updated = await tx.queueEntry.update({
+    const existing = await tx.queueEntry.findUnique({
       where: { id: entryId },
+      include: { appointment: true, queue: { select: { serviceId: true } } },
+    });
+    // Same 404 for "missing" and "belongs to another service" so entry ids
+    // can't be probed across services.
+    if (!existing || existing.queue.serviceId !== serviceId) throw new AppError('Queue entry not found', 404);
+
+    if (!canTransition(existing.status, status)) {
+      throw new AppError(`Cannot change a ${existing.status.toLowerCase().replace('_', ' ')} entry to ${status.toLowerCase()}`, 409);
+    }
+
+    // Conditional update: if another request changed the entry since we read
+    // it, count is 0 and we abort instead of applying side effects twice.
+    const { count } = await tx.queueEntry.updateMany({
+      where: { id: entryId, status: existing.status },
       data: { status, completedAt: status === 'COMPLETED' ? new Date() : undefined },
     });
+    if (count === 0) throw new AppError('This entry was just updated by someone else. Please refresh.', 409);
+    const updated = await tx.queueEntry.findUnique({ where: { id: entryId } });
 
     if (status === 'COMPLETED') {
       await tx.appointment.update({ where: { id: existing.appointmentId }, data: { status: 'COMPLETED' } });
     } else if (status === 'CANCELLED') {
       const appointment = await tx.appointment.update({ where: { id: existing.appointmentId }, data: { status: 'CANCELLED' } });
-      await tx.appointmentSlot.update({ where: { id: appointment.slotId }, data: { bookedCount: { decrement: 1 } } });
+      // Only release the seat if one is actually held (never below zero).
+      await tx.appointmentSlot.updateMany({ where: { id: appointment.slotId, bookedCount: { gt: 0 } }, data: { bookedCount: { decrement: 1 } } });
       await reindexPositions(tx, existing.queueId);
     }
 

@@ -18,6 +18,11 @@ const adminRoutes = require('./routes/admin.routes');
 
 const app = express();
 
+// Behind Render's/Vercel's reverse proxy, req.ip would otherwise be the proxy's
+// address, putting every user in the same rate-limit bucket. Trust exactly one
+// proxy hop so X-Forwarded-For yields the real client IP.
+app.set('trust proxy', 1);
+
 app.use(helmet());
 app.use(cors({ origin: createCorsOriginChecker(process.env.CORS_ORIGIN), credentials: true }));
 app.use(express.json({ limit: '1mb' }));

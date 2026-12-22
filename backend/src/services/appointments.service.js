@@ -4,6 +4,19 @@ const { getOrCreateQueue, generateNextToken, buildQueueSnapshot, reindexPosition
 const { notify, emitQueueUpdate } = require('./notification.service');
 
 /**
+ * Post-commit side effects (notification row, socket broadcast). The booking /
+ * cancellation / reschedule has already been committed at this point, so a
+ * failure here must never turn a successful operation into a 500 response.
+ */
+async function afterCommit(label, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    console.error(`Post-commit side effect failed (${label}):`, err);
+  }
+}
+
+/**
  * Core booking logic shared by the REST controller and the AI chatbot tools,
  * so both paths get identical validation, concurrency safety and side effects.
  */
@@ -36,14 +49,17 @@ async function bookAppointment(userId, serviceId, slotId) {
     return { appointment, queueEntry, service: await tx.service.findUnique({ where: { id: serviceId } }) };
   });
 
-  await notify(
-    userId,
-    `Your appointment for ${result.service.name} is confirmed. Your token is ${result.queueEntry.tokenLabel}.`,
-    'APPOINTMENT_CONFIRMED'
+  await afterCommit('book:notify', () =>
+    notify(
+      userId,
+      `Your appointment for ${result.service.name} is confirmed. Your token is ${result.queueEntry.tokenLabel}.`,
+      'APPOINTMENT_CONFIRMED'
+    )
   );
-
-  const snapshot = await buildQueueSnapshot(prisma, result.queueEntry.queueId, result.service.durationMinutes);
-  emitQueueUpdate(serviceId, snapshot);
+  await afterCommit('book:broadcast', async () => {
+    const snapshot = await buildQueueSnapshot(prisma, result.queueEntry.queueId, result.service.durationMinutes);
+    emitQueueUpdate(serviceId, snapshot);
+  });
 
   return { appointment: result.appointment, token: result.queueEntry.tokenLabel, position: result.queueEntry.position };
 }
@@ -73,11 +89,15 @@ async function cancelAppointment(userId, role, appointmentId) {
     return appointment;
   });
 
-  await notify(result.userId, `Your appointment for ${result.service.name} has been cancelled.`, 'APPOINTMENT_CANCELLED');
+  await afterCommit('cancel:notify', () =>
+    notify(result.userId, `Your appointment for ${result.service.name} has been cancelled.`, 'APPOINTMENT_CANCELLED')
+  );
 
   if (result.queueEntry) {
-    const snapshot = await buildQueueSnapshot(prisma, result.queueEntry.queueId, result.service.durationMinutes);
-    emitQueueUpdate(result.serviceId, snapshot);
+    await afterCommit('cancel:broadcast', async () => {
+      const snapshot = await buildQueueSnapshot(prisma, result.queueEntry.queueId, result.service.durationMinutes);
+      emitQueueUpdate(result.serviceId, snapshot);
+    });
   }
 
   return null;
@@ -135,18 +155,21 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
     return { appointment: updated, queueEntry, service: appointment.service, oldQueueId };
   });
 
-  await notify(
-    userId,
-    `Your appointment for ${result.service.name} was rescheduled. Your new token is ${result.queueEntry.tokenLabel}.`,
-    'APPOINTMENT_RESCHEDULED'
+  await afterCommit('reschedule:notify', () =>
+    notify(
+      userId,
+      `Your appointment for ${result.service.name} was rescheduled. Your new token is ${result.queueEntry.tokenLabel}.`,
+      'APPOINTMENT_RESCHEDULED'
+    )
   );
-
-  const newSnapshot = await buildQueueSnapshot(prisma, result.queueEntry.queueId, result.service.durationMinutes);
-  emitQueueUpdate(result.appointment.serviceId, newSnapshot);
-  if (result.oldQueueId && result.oldQueueId !== result.queueEntry.queueId) {
-    const oldSnapshot = await buildQueueSnapshot(prisma, result.oldQueueId, result.service.durationMinutes);
-    emitQueueUpdate(result.appointment.serviceId, oldSnapshot);
-  }
+  await afterCommit('reschedule:broadcast', async () => {
+    const newSnapshot = await buildQueueSnapshot(prisma, result.queueEntry.queueId, result.service.durationMinutes);
+    emitQueueUpdate(result.appointment.serviceId, newSnapshot);
+    if (result.oldQueueId && result.oldQueueId !== result.queueEntry.queueId) {
+      const oldSnapshot = await buildQueueSnapshot(prisma, result.oldQueueId, result.service.durationMinutes);
+      emitQueueUpdate(result.appointment.serviceId, oldSnapshot);
+    }
+  });
 
   return { appointment: result.appointment, token: result.queueEntry.tokenLabel, position: result.queueEntry.position };
 }

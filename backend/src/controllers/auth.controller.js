@@ -7,14 +7,16 @@ const { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshTok
 const toPublicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role });
 
 const register = asyncHandler(async (req, res) => {
-  const { name, email, password, role } = req.body;
+  // Public sign-up always creates a CUSTOMER. Staff accounts are created by an
+  // admin via POST /api/admin/staff; any `role` sent here is ignored.
+  const { name, email, password } = req.body;
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) throw new AppError('An account with this email already exists', 409);
 
   const passwordHash = await bcrypt.hash(password, 12);
   const user = await prisma.user.create({
-    data: { name, email, passwordHash, role: role === 'ADMIN' ? 'CUSTOMER' : role || 'CUSTOMER' },
+    data: { name, email, passwordHash, role: 'CUSTOMER' },
   });
 
   const accessToken = signAccessToken(user);

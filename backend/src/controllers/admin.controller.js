@@ -25,7 +25,15 @@ const createStaff = asyncHandler(async (req, res) => {
 const listStaff = asyncHandler(async (req, res) => {
   const staff = await prisma.user.findMany({
     where: { role: 'STAFF' },
-    include: { staffAssignments: { include: { service: true } } },
+    // Explicit select: never return passwordHash or other internal columns.
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      createdAt: true,
+      staffAssignments: { select: { id: true, serviceId: true, service: { select: { id: true, name: true } } } },
+    },
   });
   res.json({ success: true, data: staff });
 });
