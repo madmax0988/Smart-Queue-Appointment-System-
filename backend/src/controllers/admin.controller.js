@@ -2,7 +2,8 @@ const bcrypt = require('bcryptjs');
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
-const { computeAverageWaitMinutes } = require('../services/waitTime.service');
+const { resolveRange, buildAnalytics } = require('../services/analytics.service');
+const { DEFAULT_TIMEZONE, startOfZonedDay, startOfNextZonedDay } = require('../utils/timezone');
 
 const createStaff = asyncHandler(async (req, res) => {
   const { name, email, password, serviceIds = [] } = req.body;
@@ -92,38 +93,53 @@ const unassignStaff = asyncHandler(async (req, res) => {
 
 const analytics = asyncHandler(async (req, res) => {
   const { organizationId } = req.query;
-  const serviceFilter = organizationId ? { organizationId } : {};
 
-  const [totalAppointments, completed, cancelled, waiting, services] = await Promise.all([
-    prisma.appointment.count({ where: { service: serviceFilter } }),
-    prisma.appointment.count({ where: { service: serviceFilter, status: 'COMPLETED' } }),
-    prisma.appointment.count({ where: { service: serviceFilter, status: 'CANCELLED' } }),
-    prisma.queueEntry.count({ where: { status: 'WAITING', queue: { service: serviceFilter } } }),
-    prisma.service.findMany({ where: serviceFilter, select: { id: true, name: true, durationMinutes: true } }),
+  const orgs = await prisma.organization.findMany({
+    where: organizationId ? { id: organizationId } : undefined,
+    select: { id: true, timezone: true, services: { select: { id: true, name: true } } },
+  });
+  if (organizationId && orgs.length === 0) throw new AppError('Organization not found', 404);
+
+  // Day boundaries differ per organization, so the range is applied per org in its own timezone.
+  const range = resolveRange(req.query, new Date(), orgs[0]?.timezone || DEFAULT_TIMEZONE);
+  const services = {};
+  const windows = orgs.map((o) => {
+    o.services.forEach((s) => { services[s.id] = { name: s.name, timezone: o.timezone }; });
+    const start = startOfZonedDay(range.from, o.timezone);
+    const end = startOfNextZonedDay(startOfZonedDay(range.to, o.timezone), o.timezone);
+    return { service: { organizationId: o.id }, slot: { startTime: { gte: start, lt: end } } };
+  });
+
+  const [appointments, waiting] = await Promise.all([
+    windows.length
+      ? prisma.appointment.findMany({
+          where: { OR: windows },
+          select: {
+            serviceId: true,
+            status: true,
+            slot: { select: { startTime: true } },
+            queueEntry: { select: { status: true, calledAt: true } },
+          },
+        })
+      : [],
+    prisma.queueEntry.count({
+      where: { status: 'WAITING', queue: { service: organizationId ? { organizationId } : {} } },
+    }),
   ]);
 
-  const completedEntries = await prisma.queueEntry.findMany({
-    where: { status: 'COMPLETED', calledAt: { not: null }, queue: { service: serviceFilter } },
-    select: { calledAt: true, appointment: { select: { slot: { select: { startTime: true } } } } },
-    take: 500,
-    orderBy: { calledAt: 'desc' },
-  });
-
-  const avgWaitMinutes = computeAverageWaitMinutes(
-    completedEntries.map((e) => ({ calledAt: e.calledAt, slotStart: e.appointment.slot.startTime }))
+  const data = buildAnalytics(
+    appointments.map((a) => ({
+      serviceId: a.serviceId,
+      status: a.status,
+      slotStart: a.slot.startTime,
+      calledAt: a.queueEntry?.calledAt || null,
+      queueStatus: a.queueEntry?.status || null,
+    })),
+    services,
+    range
   );
 
-  res.json({
-    success: true,
-    data: {
-      totalAppointments,
-      completed,
-      cancelled,
-      waiting,
-      avgWaitMinutes,
-      serviceCount: services.length,
-    },
-  });
+  res.json({ success: true, data: { ...data, waiting, serviceCount: Object.keys(services).length } });
 });
 
 module.exports = { createStaff, listStaff, assignStaff, updateStaff, deleteStaff, unassignStaff, analytics };

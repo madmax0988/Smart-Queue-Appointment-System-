@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import client, { getErrorMessage } from '../api/client';
 import { DEFAULT_TIMEZONE, todayInTz } from '../utils/time';
+import { DailyChart, StatusBar, Legend } from '../components/charts';
 
 export default function AdminDashboard() {
   const [tab, setTab] = useState('analytics');
@@ -8,17 +9,18 @@ export default function AdminDashboard() {
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
       <h1 className="mb-6 text-2xl font-semibold">Admin dashboard</h1>
-      <div className="mb-6 flex gap-2 border-b border-slate-200">
+      <nav className="mb-6 flex gap-2 overflow-x-auto border-b border-slate-200" aria-label="Admin sections">
         {['analytics', 'organizations', 'services', 'staff', 'slots'].map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`border-b-2 px-3 py-2 text-sm font-medium capitalize ${tab === t ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
+            aria-current={tab === t ? 'page' : undefined}
+            className={`shrink-0 border-b-2 px-3 py-2 text-sm font-medium capitalize ${tab === t ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}
           >
             {t}
           </button>
         ))}
-      </div>
+      </nav>
 
       {tab === 'analytics' && <Analytics />}
       {tab === 'organizations' && <Organizations />}
@@ -29,34 +31,131 @@ export default function AdminDashboard() {
   );
 }
 
+const addDaysYmd = (ymd, n) => new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
 function Analytics() {
+  const today = todayInTz();
+  const [orgs, setOrgs] = useState([]);
+  const [filters, setFilters] = useState({ organizationId: '', from: addDaysYmd(today, -29), to: today });
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => { client.get('/organizations').then((r) => setOrgs(r.data.data)).catch(() => {}); }, []);
+
+  const invalid = !filters.from || !filters.to || filters.from > filters.to;
 
   useEffect(() => {
-    client.get('/admin/analytics').then((r) => setData(r.data.data)).catch((err) => setError(getErrorMessage(err)));
-  }, []);
+    if (invalid) return undefined;
+    let stale = false; // ignore a slower, older response arriving after a newer one
+    setLoading(true);
+    setError('');
+    const params = { from: filters.from, to: filters.to };
+    if (filters.organizationId) params.organizationId = filters.organizationId;
+    client
+      .get('/admin/analytics', { params })
+      .then((r) => { if (!stale) setData(r.data.data); })
+      .catch((err) => { if (!stale) setError(getErrorMessage(err)); })
+      .finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
+  }, [filters, invalid]);
 
-  if (error) return <p className="text-sm text-red-600">{error}</p>;
-  if (!data) return <p className="text-sm text-slate-500">Loading analytics…</p>;
+  const preset = (days) => setFilters((f) => ({ ...f, from: addDaysYmd(today, -(days - 1)), to: today }));
+  const activePreset = [7, 30, 90].find((d) => filters.to === today && filters.from === addDaysYmd(today, -(d - 1)));
 
-  const cards = [
-    { label: 'Total appointments', value: data.totalAppointments },
-    { label: 'Completed', value: data.completed },
-    { label: 'Cancelled', value: data.cancelled },
-    { label: 'Currently waiting', value: data.waiting },
+  const cards = data && [
+    { label: 'Appointments', value: data.totalAppointments },
+    { label: 'Completed', value: data.completed, sub: `${data.completionRate}% of all` },
+    { label: 'Cancelled', value: data.cancelled, sub: `${data.cancellationRate}% of all` },
+    { label: 'No-shows', value: data.noShow, sub: `${data.noShowRate}% of attended + missed` },
     { label: 'Avg. wait (min)', value: data.avgWaitMinutes },
-    { label: 'Services', value: data.serviceCount },
+    { label: 'Waiting right now', value: data.waiting },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-      {cards.map((c) => (
-        <div key={c.label} className="card text-center">
-          <p className="text-xs uppercase tracking-wide text-slate-400">{c.label}</p>
-          <p className="mt-2 text-3xl font-bold text-slate-800">{c.value}</p>
+    <div>
+      <div className="mb-5 flex flex-wrap items-end gap-3">
+        <div>
+          <label className="label" htmlFor="an-org">Organization</label>
+          <select id="an-org" className="input" value={filters.organizationId} onChange={(e) => setFilters({ ...filters, organizationId: e.target.value })}>
+            <option value="">All organizations</option>
+            {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
         </div>
-      ))}
+        <div>
+          <label className="label" htmlFor="an-from">From</label>
+          <input id="an-from" className="input" type="date" max={filters.to || undefined} value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} />
+        </div>
+        <div>
+          <label className="label" htmlFor="an-to">To</label>
+          <input id="an-to" className="input" type="date" min={filters.from || undefined} value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} />
+        </div>
+        <div className="flex gap-1" role="group" aria-label="Quick ranges">
+          {[7, 30, 90].map((d) => (
+            <button
+              key={d}
+              type="button"
+              aria-pressed={activePreset === d}
+              onClick={() => preset(d)}
+              className={`rounded-lg border px-3 py-2 text-sm ${activePreset === d ? 'border-brand-600 bg-brand-50 font-medium text-brand-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50'}`}
+            >
+              {d} days
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {invalid && <p role="alert" className="text-sm text-red-600">Choose a start date that is on or before the end date.</p>}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {!data && loading && !invalid && <p className="text-sm text-slate-500">Loading analytics…</p>}
+
+      {data && (
+        <div className={loading ? 'opacity-60 transition-opacity' : 'transition-opacity'} aria-busy={loading}>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+            {cards.map((c) => (
+              <div key={c.label} className="card text-center">
+                <p className="text-xs uppercase tracking-wide text-slate-400">{c.label}</p>
+                <p className="mt-2 text-3xl font-bold text-slate-800">{c.value}</p>
+                {c.sub && <p className="mt-1 text-xs text-slate-400">{c.sub}</p>}
+              </div>
+            ))}
+          </div>
+
+          <div className="card mt-6">
+            <h2 className="mb-3 font-semibold">Appointments per day</h2>
+            <Legend totals={data} />
+            <div className="mt-3"><DailyChart daily={data.daily} /></div>
+          </div>
+
+          <div className="mt-6 grid gap-6 sm:grid-cols-2">
+            <div className="card min-w-0">
+              <h2 className="mb-3 font-semibold">Outcome split</h2>
+              <StatusBar totals={data} />
+            </div>
+            <div className="card min-w-0">
+              <h2 className="mb-3 font-semibold">By service</h2>
+              {data.byService.length === 0 ? (
+                <p className="text-sm text-slate-500">No appointments in this period.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                <table className="w-full min-w-[380px] text-left text-sm">
+                  <thead className="text-xs text-slate-400">
+                    <tr><th className="py-1 font-medium">Service</th><th className="py-1 font-medium">Total</th><th className="py-1 font-medium">Done</th><th className="py-1 font-medium">Cancelled</th><th className="py-1 font-medium">No-show</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.byService.map((s) => (
+                      <tr key={s.serviceId} className="border-t border-slate-100">
+                        <td className="py-1.5 pr-2">{s.name}</td><td>{s.total}</td><td>{s.completed}</td><td>{s.cancelled}</td><td>{s.noShow}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

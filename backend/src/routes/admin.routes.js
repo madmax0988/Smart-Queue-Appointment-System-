@@ -33,7 +33,13 @@ const updateStaffSchema = z.object({
     .strict(),
 });
 
-const analyticsSchema = z.object({ query: z.object({ organizationId: z.string().uuid().optional() }) });
+const analyticsSchema = z.object({
+  query: z.object({
+    organizationId: z.string().uuid().optional(),
+    from: z.string().optional(), // YYYY-MM-DD, validated with a clear message in resolveRange
+    to: z.string().optional(),
+  }),
+});
 
 router.use(authenticate, authorize('ADMIN'));
 router.post('/staff', validate(createStaffSchema), ctrl.createStaff);
