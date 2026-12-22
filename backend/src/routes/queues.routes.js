@@ -13,7 +13,7 @@ const entryStatusSchema = z.object({
 });
 const appointmentParamSchema = z.object({ params: z.object({ appointmentId: z.string().uuid() }) });
 
-router.get('/service/:serviceId', validate(serviceParamSchema), ctrl.getByService);
+router.get('/service/:serviceId', authenticate, validate(serviceParamSchema), ctrl.getByService);
 router.get('/appointment/:appointmentId', authenticate, validate(appointmentParamSchema), ctrl.getMyQueueStatus);
 router.patch('/service/:serviceId/next', authenticate, authorize('STAFF', 'ADMIN'), validate(serviceParamSchema), ctrl.callNext);
 router.patch('/service/:serviceId/entries/:entryId', authenticate, authorize('STAFF', 'ADMIN'), validate(entryStatusSchema), ctrl.updateEntryStatus);

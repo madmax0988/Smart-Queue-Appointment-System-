@@ -23,6 +23,19 @@ Rules you must always follow:
 }
 
 const MAX_TOOL_ROUNDS = 5;
+const HISTORY_LIMIT = 30;
+
+/**
+ * Turns stored messages (any order, possibly truncated to the newest N) into
+ * the chronological conversation sent to the model. Truncation can cut the
+ * start in the middle of an exchange, so leading assistant turns are dropped:
+ * a conversation must open with the user.
+ */
+function buildHistory(messages) {
+  const ordered = [...messages].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+  while (ordered.length && ordered[0].role !== 'user') ordered.shift();
+  return ordered.map((m) => ({ role: m.role, content: m.content }));
+}
 
 const GEMINI_TOOLS = [
   {
@@ -116,7 +129,11 @@ const sendMessage = asyncHandler(async (req, res) => {
 
   let session;
   if (sessionId) {
-    session = await prisma.chatSession.findUnique({ where: { id: sessionId }, include: { messages: true } });
+    // Newest N messages (bounded cost); buildHistory restores chronological order.
+    session = await prisma.chatSession.findUnique({
+      where: { id: sessionId },
+      include: { messages: { orderBy: { createdAt: 'desc' }, take: HISTORY_LIMIT } },
+    });
     if (!session || session.userId !== req.user.id) throw new AppError('Chat session not found', 404);
   } else {
     session = await prisma.chatSession.create({ data: { userId: req.user.id }, include: { messages: true } });
@@ -125,7 +142,7 @@ const sendMessage = asyncHandler(async (req, res) => {
 
   await prisma.chatMessage.create({ data: { sessionId: session.id, role: 'user', content: message } });
 
-  const history = session.messages.map((m) => ({ role: m.role, content: m.content }));
+  const history = buildHistory(session.messages);
   history.push({ role: 'user', content: message });
 
   const ctx = { userId: req.user.id, role: req.user.role };
@@ -151,4 +168,4 @@ const getSessionMessages = asyncHandler(async (req, res) => {
   res.json({ success: true, data: session.messages });
 });
 
-module.exports = { sendMessage, listSessions, getSessionMessages };
+module.exports = { sendMessage, listSessions, getSessionMessages, buildHistory };

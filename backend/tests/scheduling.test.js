@@ -119,7 +119,7 @@ const dbAvailable = !!process.env.DATABASE_URL;
     await prisma.queueEntry.create({ data: { queueId: queue.id, appointmentId: apptEarly.id, tokenNumber: 2, tokenLabel: 'A-2', position: 2 } });
     await prisma.queue.update({ where: { id: queue.id }, data: { lastToken: 2 } });
 
-    const snap = await request(app).get(`/api/queues/service/${svcOrder.id}`);
+    const snap = await request(app).get(`/api/queues/service/${svcOrder.id}`).set(auth(staff)); // queues are no longer public
     expect(snap.body.data.entries.map((e) => e.tokenLabel)).toEqual(['A-2', 'A-1']);
     expect(snap.body.data.entries[0].estimatedWaitMinutes).toBe(0); // first, nobody in service
     expect(snap.body.data.entries[1].estimatedWaitMinutes).toBe(10);

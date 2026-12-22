@@ -12,6 +12,13 @@ const list = asyncHandler(async (req, res) => {
   res.json({ success: true, data: services });
 });
 
+// Services the signed-in staff member may run a queue for (admins: all).
+const listMine = asyncHandler(async (req, res) => {
+  const where = req.user.role === 'ADMIN' ? undefined : { staffAssignments: { some: { staffId: req.user.id } } };
+  const services = await prisma.service.findMany({ where, include: { organization: true }, orderBy: { name: 'asc' } });
+  res.json({ success: true, data: services });
+});
+
 const getOne = asyncHandler(async (req, res) => {
   const service = await prisma.service.findUnique({
     where: { id: req.params.id },
@@ -46,4 +53,4 @@ const remove = asyncHandler(async (req, res) => {
   res.json({ success: true, data: null });
 });
 
-module.exports = { list, getOne, create, update, remove };
+module.exports = { list, listMine, getOne, create, update, remove };

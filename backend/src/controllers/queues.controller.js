@@ -1,7 +1,7 @@
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
-const { buildQueueSnapshot, reindexPositions, QUEUE_ORDER } = require('../services/queue.service');
+const { buildQueueSnapshot, reindexPositions, toPublicSnapshot, QUEUE_ORDER } = require('../services/queue.service');
 const { startOfZonedDay } = require('../utils/timezone');
 const { notify, emitQueueUpdate, emitToUser } = require('../services/notification.service');
 const { canTransition } = require('../services/queueTransitions');
@@ -27,7 +27,12 @@ const getByService = asyncHandler(async (req, res) => {
   if (!queue) return res.json({ success: true, data: { queueId: null, nowServing: null, waitingCount: 0, entries: [] } });
 
   const snapshot = await buildQueueSnapshot(prisma, queue.id, service.durationMinutes);
-  res.json({ success: true, data: snapshot });
+  // Customers must not see other customers' names or internal entry ids.
+  let isStaffView = req.user.role === 'ADMIN';
+  if (req.user.role === 'STAFF') {
+    isStaffView = !!(await prisma.staffAssignment.findFirst({ where: { staffId: req.user.id, serviceId } }));
+  }
+  res.json({ success: true, data: isStaffView ? snapshot : toPublicSnapshot(snapshot) });
 });
 
 const getMyQueueStatus = asyncHandler(async (req, res) => {
@@ -68,6 +73,11 @@ const callNext = asyncHandler(async (req, res) => {
     const day = startOfZonedDay(new Date(), serviceForDay.organization.timezone);
     const queue = await tx.queue.findUnique({ where: { serviceId_queueDate: { serviceId, queueDate: day } } });
     if (!queue) throw new AppError('No active queue for today', 404);
+
+    // Serialize concurrent "call next" requests on this queue. Without the row
+    // lock, two simultaneous calls both read "nobody in service", pick the same
+    // entry, and one of the clicks is silently lost.
+    await tx.$executeRaw`SELECT * FROM "Queue" WHERE id = ${queue.id} FOR UPDATE`;
 
     const currentlyServing = await tx.queueEntry.findFirst({ where: { queueId: queue.id, status: 'IN_SERVICE' } });
     if (currentlyServing) {

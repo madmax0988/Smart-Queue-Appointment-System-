@@ -95,4 +95,23 @@ async function reindexPositions(tx, queueId) {
   }
 }
 
-module.exports = { QUEUE_ORDER, getOrCreateQueue, generateNextToken, buildQueueSnapshot, reindexPositions };
+/**
+ * Customer-safe view of a queue snapshot: no customer names and no internal
+ * entry ids. Customers only ever need token labels, positions and waits; the
+ * full snapshot (with names) is for staff/admin.
+ */
+function toPublicSnapshot(snapshot) {
+  return {
+    queueId: snapshot.queueId,
+    nowServing: snapshot.nowServing,
+    waitingCount: snapshot.waitingCount,
+    entries: snapshot.entries.map(({ tokenLabel, status, position, estimatedWaitMinutes }) => ({
+      tokenLabel,
+      status,
+      position,
+      estimatedWaitMinutes,
+    })),
+  };
+}
+
+module.exports = { toPublicSnapshot, QUEUE_ORDER, getOrCreateQueue, generateNextToken, buildQueueSnapshot, reindexPositions };

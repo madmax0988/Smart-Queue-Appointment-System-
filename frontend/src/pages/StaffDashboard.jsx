@@ -11,7 +11,7 @@ export default function StaffDashboard() {
 
   useEffect(() => {
     client
-      .get('/services')
+      .get('/services/mine')
       .then(({ data }) => setServices(data.data))
       .catch((err) => setError(getErrorMessage(err)));
   }, []);
