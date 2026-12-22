@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import client, { getErrorMessage } from '../api/client';
-import ChatWidget from '../components/ChatWidget';
+import { DATA_CHANGED_EVENT } from '../components/ChatWidget';
 import { DEFAULT_TIMEZONE, formatDate, formatTime, todayInTz } from '../utils/time';
 
 export default function Booking() {
@@ -43,6 +43,12 @@ export default function Booking() {
     setSelected(null);
     loadSlots();
   }, [serviceId, date]);
+
+  // The assistant may have booked something: show fresh availability.
+  useEffect(() => {
+    window.addEventListener(DATA_CHANGED_EVENT, loadSlots);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, loadSlots);
+  });
 
   const selectedService = services.find((s) => s.id === serviceId);
   const selectedOrg = organizations.find((o) => o.id === orgId);
@@ -162,8 +168,6 @@ export default function Booking() {
           </div>
         </div>
       )}
-
-      <ChatWidget />
     </div>
   );
 }

@@ -18,4 +18,12 @@ const markRead = asyncHandler(async (req, res) => {
   res.json({ success: true, data: null });
 });
 
-module.exports = { list, markRead };
+const markAllRead = asyncHandler(async (req, res) => {
+  const { count } = await prisma.notification.updateMany({
+    where: { userId: req.user.id, readStatus: false },
+    data: { readStatus: true },
+  });
+  res.json({ success: true, data: { updated: count } });
+});
+
+module.exports = { list, markRead, markAllRead };

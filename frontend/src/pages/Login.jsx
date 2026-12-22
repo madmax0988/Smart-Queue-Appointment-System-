@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import client, { getErrorMessage } from '../api/client';
 import { useAuthStore } from '../store/authStore';
 import { connectSocket } from '../store/socketStore';
+import { postLoginPath } from '../utils/roles';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -11,6 +12,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const setSession = useAuthStore((s) => s.setSession);
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -21,8 +23,7 @@ export default function Login() {
       const { user, accessToken, refreshToken } = data.data;
       setSession(user, accessToken, refreshToken);
       connectSocket(accessToken);
-      const roleHome = { CUSTOMER: '/dashboard', STAFF: '/staff', ADMIN: '/admin' }[user.role] || '/';
-      navigate(roleHome);
+      navigate(postLoginPath(user.role, location.state?.from), { replace: true });
     } catch (err) {
       setError(getErrorMessage(err));
     } finally {
@@ -37,14 +38,14 @@ export default function Login() {
         <p className="mb-6 text-sm text-slate-500">Log in to manage your appointments and queue.</p>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="label">Email</label>
-            <input type="email" className="input" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            <label className="label" htmlFor="login-email">Email</label>
+            <input id="login-email" type="email" autoComplete="email" className="input" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </div>
           <div>
-            <label className="label">Password</label>
-            <input type="password" className="input" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <label className="label" htmlFor="login-password">Password</label>
+            <input id="login-password" type="password" autoComplete="current-password" className="input" required value={password} onChange={(e) => setPassword(e.target.value)} />
           </div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <button type="submit" className="btn-primary w-full" disabled={loading}>
             {loading ? 'Logging in…' : 'Log in'}
           </button>

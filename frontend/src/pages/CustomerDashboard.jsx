@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import client, { getErrorMessage } from '../api/client';
-import ChatWidget from '../components/ChatWidget';
+import { DATA_CHANGED_EVENT } from '../components/ChatWidget';
 import { dateInTz, formatDate, formatDateTime, formatTime, todayInTz } from '../utils/time';
 import { statusLabel } from '../utils/status';
 
@@ -30,6 +30,12 @@ export default function CustomerDashboard() {
   };
 
   useEffect(load, []);
+
+  // The assistant can book/cancel/reschedule for the user: keep the list current.
+  useEffect(() => {
+    window.addEventListener(DATA_CHANGED_EVENT, load);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, load);
+  }, []);
 
   const handleCancel = async (id) => {
     if (!window.confirm('Cancel this appointment? This cannot be undone.')) return;
@@ -128,8 +134,6 @@ export default function CustomerDashboard() {
           </div>
         </div>
       )}
-
-      <ChatWidget />
     </div>
   );
 }

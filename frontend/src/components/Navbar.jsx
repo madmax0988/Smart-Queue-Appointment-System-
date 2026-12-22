@@ -24,7 +24,7 @@ export default function Navbar() {
   return (
     <nav className="border-b border-slate-200 bg-white">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
-        <Link to={user ? roleHome : '/'} className="text-lg font-semibold text-brand-700">
+        <Link to={user ? roleHome : '/'} className="whitespace-nowrap text-lg font-semibold text-brand-700">
           Smart Queue
         </Link>
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2 sm:gap-x-4">
