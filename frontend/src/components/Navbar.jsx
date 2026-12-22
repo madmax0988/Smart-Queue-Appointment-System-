@@ -5,12 +5,12 @@ import client from '../api/client';
 import NotificationBell from './NotificationBell';
 
 export default function Navbar() {
-  const { user, refreshToken, clearSession } = useAuthStore();
+  const { user, clearSession } = useAuthStore();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
     try {
-      if (refreshToken) await client.post('/auth/logout', { refreshToken });
+      await client.post('/auth/logout'); // revokes the cookie's token server-side
     } catch {
       // ignore network errors on logout
     }

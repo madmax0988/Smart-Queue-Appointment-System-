@@ -3,6 +3,7 @@ const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshToken } = require('../services/jwt.service');
+const { setRefreshCookie, clearRefreshCookie, readRefreshCookie } = require('../utils/refreshCookie');
 
 const toPublicUser = (user) => ({ id: user.id, name: user.name, email: user.email, role: user.role });
 
@@ -20,9 +21,9 @@ const register = asyncHandler(async (req, res) => {
   });
 
   const accessToken = signAccessToken(user);
-  const refreshToken = await issueRefreshToken(user);
+  setRefreshCookie(res, await issueRefreshToken(user));
 
-  res.status(201).json({ success: true, data: { user: toPublicUser(user), accessToken, refreshToken } });
+  res.status(201).json({ success: true, data: { user: toPublicUser(user), accessToken } });
 });
 
 const login = asyncHandler(async (req, res) => {
@@ -35,31 +36,33 @@ const login = asyncHandler(async (req, res) => {
   if (!valid) throw new AppError('Invalid email or password', 401);
 
   const accessToken = signAccessToken(user);
-  const refreshToken = await issueRefreshToken(user);
+  setRefreshCookie(res, await issueRefreshToken(user));
 
-  res.json({ success: true, data: { user: toPublicUser(user), accessToken, refreshToken } });
+  res.json({ success: true, data: { user: toPublicUser(user), accessToken } });
 });
 
 const refresh = asyncHandler(async (req, res) => {
-  const { refreshToken } = req.body;
-  if (!refreshToken) throw new AppError('Refresh token is required', 400);
+  // The refresh token lives in an HttpOnly cookie and is never exposed to JS.
+  const refreshToken = readRefreshCookie(req);
+  if (!refreshToken) throw new AppError('Not signed in', 401);
 
   const result = await rotateRefreshToken(refreshToken);
-  if (!result) throw new AppError('Invalid or expired refresh token', 401);
+  if (!result) {
+    clearRefreshCookie(res);
+    throw new AppError('Invalid or expired refresh token', 401);
+  }
 
+  setRefreshCookie(res, result.refreshToken);
   res.json({
     success: true,
-    data: {
-      user: toPublicUser(result.user),
-      accessToken: result.accessToken,
-      refreshToken: result.refreshToken,
-    },
+    data: { user: toPublicUser(result.user), accessToken: result.accessToken },
   });
 });
 
 const logout = asyncHandler(async (req, res) => {
-  const { refreshToken } = req.body;
+  const refreshToken = readRefreshCookie(req);
   if (refreshToken) await revokeRefreshToken(refreshToken);
+  clearRefreshCookie(res);
   res.json({ success: true, data: null });
 });
 

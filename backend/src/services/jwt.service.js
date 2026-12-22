@@ -10,12 +10,16 @@ function signAccessToken(user) {
   );
 }
 
-function parseExpiryToDate(expiresIn) {
+function parseExpiryToMs(expiresIn) {
   const match = /^(\d+)([smhd])$/.exec(expiresIn || '7d');
   const amount = match ? parseInt(match[1], 10) : 7;
   const unit = match ? match[2] : 'd';
   const unitMs = { s: 1000, m: 60000, h: 3600000, d: 86400000 }[unit];
-  return new Date(Date.now() + amount * unitMs);
+  return amount * unitMs;
+}
+
+function parseExpiryToDate(expiresIn) {
+  return new Date(Date.now() + parseExpiryToMs(expiresIn));
 }
 
 async function issueRefreshToken(user) {
@@ -50,4 +54,4 @@ async function revokeRefreshToken(token) {
   await prisma.refreshToken.updateMany({ where: { token }, data: { revoked: true } });
 }
 
-module.exports = { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshToken };
+module.exports = { signAccessToken, issueRefreshToken, rotateRefreshToken, revokeRefreshToken, parseExpiryToMs };

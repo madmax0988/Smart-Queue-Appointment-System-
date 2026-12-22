@@ -5,6 +5,7 @@ import ChatWidget from './components/ChatWidget';
 import ProtectedRoute from './components/ProtectedRoute';
 import { useAuthStore } from './store/authStore';
 import { connectSocket } from './store/socketStore';
+import { restoreSession } from './api/client';
 
 import Landing from './pages/Landing';
 import Login from './pages/Login';
@@ -19,6 +20,10 @@ import NotFound from './pages/NotFound';
 export default function App() {
   const accessToken = useAuthStore((s) => s.accessToken);
   const user = useAuthStore((s) => s.user);
+
+  useEffect(() => {
+    restoreSession();
+  }, []);
 
   useEffect(() => {
     if (accessToken) connectSocket(accessToken);

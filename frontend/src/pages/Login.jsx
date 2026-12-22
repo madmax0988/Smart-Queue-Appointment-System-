@@ -20,8 +20,8 @@ export default function Login() {
     setLoading(true);
     try {
       const { data } = await client.post('/auth/login', { email, password });
-      const { user, accessToken, refreshToken } = data.data;
-      setSession(user, accessToken, refreshToken);
+      const { user, accessToken } = data.data;
+      setSession(user, accessToken);
       connectSocket(accessToken);
       navigate(postLoginPath(user.role, location.state?.from), { replace: true });
     } catch (err) {
