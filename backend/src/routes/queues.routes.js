@@ -9,7 +9,7 @@ const router = express.Router();
 const serviceParamSchema = z.object({ params: z.object({ serviceId: z.string().uuid() }) });
 const entryStatusSchema = z.object({
   params: z.object({ serviceId: z.string().uuid(), entryId: z.string().uuid() }),
-  body: z.object({ status: z.enum(['SKIPPED', 'CANCELLED', 'WAITING', 'COMPLETED']) }),
+  body: z.object({ status: z.enum(['SKIPPED', 'CANCELLED', 'WAITING', 'COMPLETED', 'NO_SHOW']) }),
 });
 const appointmentParamSchema = z.object({ params: z.object({ appointmentId: z.string().uuid() }) });
 

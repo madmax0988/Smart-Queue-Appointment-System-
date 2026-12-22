@@ -55,6 +55,14 @@ async function buildQueueSnapshot(prisma, queueId, averageServiceMinutes) {
     include: { appointment: { include: { user: true, service: true } } },
   });
 
+  // Skipped customers aren't in the live queue but staff need a way to bring
+  // them back (staff-only; stripped from the public snapshot).
+  const skipped = await prisma.queueEntry.findMany({
+    where: { queueId, status: 'SKIPPED' },
+    orderBy: QUEUE_ORDER,
+    include: { appointment: { include: { user: true } } },
+  });
+
   const inService = entries.find((e) => e.status === 'IN_SERVICE');
   const waiting = entries.filter((e) => e.status !== 'IN_SERVICE');
   const inServiceRemaining = inService ? remainingForInService(inService.calledAt, averageServiceMinutes) : null;
@@ -62,7 +70,13 @@ async function buildQueueSnapshot(prisma, queueId, averageServiceMinutes) {
   return {
     queueId,
     nowServing: inService ? inService.tokenLabel : null,
+    // Staff-only detail (stripped by toPublicSnapshot): who is being served and
+    // the entry id needed to complete them or mark a no-show.
+    nowServingEntry: inService
+      ? { id: inService.id, tokenLabel: inService.tokenLabel, customerName: inService.appointment.user.name }
+      : null,
     waitingCount: waiting.length,
+    skipped: skipped.map((e) => ({ id: e.id, tokenLabel: e.tokenLabel, customerName: e.appointment.user.name })),
     entries: waiting.map((entry, idx) => ({
       id: entry.id,
       tokenLabel: entry.tokenLabel,

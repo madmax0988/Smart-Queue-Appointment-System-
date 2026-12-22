@@ -29,6 +29,7 @@ enum QueueEntryStatus {
   COMPLETED
   SKIPPED
   CANCELLED
+  NO_SHOW
 }
 
 enum QueueStatus {
@@ -44,6 +45,7 @@ enum NotificationType {
   TURN_APPROACHING
   TOKEN_CALLED
   APPOINTMENT_COMPLETED
+  APPOINTMENT_NO_SHOW
   ORG_DELAY
 }
 

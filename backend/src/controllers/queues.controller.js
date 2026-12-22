@@ -114,6 +114,14 @@ const callNext = asyncHandler(async (req, res) => {
   res.json({ success: true, data: snapshot });
 });
 
+const STAFF_ACTION_MESSAGES = {
+  COMPLETED: (t) => ({ text: `Your visit (token ${t}) has been completed. Thank you!`, type: 'APPOINTMENT_COMPLETED' }),
+  CANCELLED: (t) => ({ text: `Your appointment (token ${t}) was cancelled by staff.`, type: 'APPOINTMENT_CANCELLED' }),
+  NO_SHOW: (t) => ({ text: `You were marked as a no-show for token ${t}. Please book again if you still need to be seen.`, type: 'APPOINTMENT_NO_SHOW' }),
+  SKIPPED: (t) => ({ text: `Token ${t} was skipped for now. Please check in with the front desk to rejoin the queue.`, type: 'QUEUE_POSITION_CHANGED' }),
+  WAITING: (t) => ({ text: `Token ${t} is back in the queue.`, type: 'QUEUE_POSITION_CHANGED' }),
+};
+
 const updateEntryStatus = asyncHandler(async (req, res) => {
   const { serviceId, entryId } = req.params;
   const { status } = req.body;
@@ -147,11 +155,27 @@ const updateEntryStatus = asyncHandler(async (req, res) => {
       const appointment = await tx.appointment.update({ where: { id: existing.appointmentId }, data: { status: 'CANCELLED' } });
       // Only release the seat if one is actually held (never below zero).
       await tx.appointmentSlot.updateMany({ where: { id: appointment.slotId, bookedCount: { gt: 0 } }, data: { bookedCount: { decrement: 1 } } });
-      await reindexPositions(tx, existing.queueId);
+    } else if (status === 'NO_SHOW') {
+      // The customer didn't turn up: the seat stays used (it was theirs), the
+      // appointment is recorded as a no-show.
+      await tx.appointment.update({ where: { id: existing.appointmentId }, data: { status: 'NO_SHOW' } });
     }
+    // Any change can alter who is waiting (skip/cancel/no-show/return).
+    await reindexPositions(tx, existing.queueId);
 
     return { updated, appointment: existing.appointment };
   });
+
+  // Tell the customer what staff just did. Post-commit, so a failed
+  // notification must never turn the (already applied) change into an error.
+  const message = STAFF_ACTION_MESSAGES[status]?.(entry.updated.tokenLabel);
+  if (message) {
+    try {
+      await notify(entry.appointment.userId, message.text, message.type);
+    } catch (err) {
+      console.error('Failed to notify customer of staff action:', err);
+    }
+  }
 
   const service = await prisma.service.findUnique({ where: { id: serviceId } });
   const snapshot = await buildQueueSnapshot(prisma, entry.updated.queueId, service.durationMinutes);

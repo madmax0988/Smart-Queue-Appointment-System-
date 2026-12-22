@@ -9,11 +9,16 @@ describe('canTransition', () => {
     expect(canTransition('SKIPPED', 'WAITING')).toBe(true);
   });
 
-  it('treats COMPLETED and CANCELLED as terminal', () => {
-    for (const to of ['WAITING', 'SKIPPED', 'CANCELLED', 'COMPLETED']) {
+  it('treats COMPLETED, CANCELLED and NO_SHOW as terminal', () => {
+    for (const to of ['WAITING', 'SKIPPED', 'CANCELLED', 'COMPLETED', 'NO_SHOW']) {
       expect(canTransition('COMPLETED', to)).toBe(false);
       expect(canTransition('CANCELLED', to)).toBe(false);
+      expect(canTransition('NO_SHOW', to)).toBe(false);
     }
+  });
+
+  it('allows a no-show from any live state, including a skipped customer', () => {
+    for (const from of ['WAITING', 'CALLED', 'IN_SERVICE', 'SKIPPED']) expect(canTransition(from, 'NO_SHOW')).toBe(true);
   });
 
   it('rejects unknown states', () => {
