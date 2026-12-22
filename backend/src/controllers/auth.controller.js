@@ -72,4 +72,25 @@ const me = asyncHandler(async (req, res) => {
   res.json({ success: true, data: toPublicUser(user) });
 });
 
-module.exports = { register, login, refresh, logout, me };
+const updateMe = asyncHandler(async (req, res) => {
+  let user;
+  try {
+    user = await prisma.user.update({
+      where: { id: req.user.id },
+      data: { name: req.body.name },
+    });
+  } catch (err) {
+    if (err.code === 'P2025') throw new AppError('User not found', 404);
+    throw err;
+  }
+
+  res.json({
+    success: true,
+    data: {
+      user: toPublicUser(user),
+      accessToken: signAccessToken(user),
+    },
+  });
+});
+
+module.exports = { register, login, refresh, logout, me, updateMe };

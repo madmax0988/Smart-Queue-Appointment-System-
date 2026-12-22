@@ -16,6 +16,7 @@ import QueueTracking from './pages/QueueTracking';
 import StaffDashboard from './pages/StaffDashboard';
 import AdminDashboard from './pages/AdminDashboard';
 import NotFound from './pages/NotFound';
+import Profile from './pages/Profile';
 
 export default function App() {
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -56,6 +57,7 @@ export default function App() {
           path="/admin"
           element={<ProtectedRoute roles={['ADMIN']}><AdminDashboard /></ProtectedRoute>}
         />
+        <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
       {/* One assistant for the whole customer session: its conversation survives page changes. */}

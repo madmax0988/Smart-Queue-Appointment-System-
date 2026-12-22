@@ -22,10 +22,17 @@ const loginSchema = z.object({
   }),
 });
 
+const updateProfileSchema = z.object({
+  body: z.object({
+    name: z.string().trim().min(2).max(100),
+  }).strict(),
+});
+
 router.post('/register', validate(registerSchema), ctrl.register);
 router.post('/login', validate(loginSchema), ctrl.login);
 router.post('/refresh', requireAllowedOrigin, ctrl.refresh);
 router.post('/logout', requireAllowedOrigin, ctrl.logout);
 router.get('/me', authenticate, ctrl.me);
+router.patch('/me', authenticate, validate(updateProfileSchema), ctrl.updateMe);
 
 module.exports = router;

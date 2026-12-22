@@ -33,3 +33,122 @@ body {
 .badge {
   @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium;
 }
+
+.dark body {
+  @apply bg-slate-900 text-slate-100;
+}
+
+.dark .bg-white,
+.dark .card {
+  background-color: #1e293b;
+}
+
+.dark .bg-slate-50 {
+  background-color: #0f172a;
+}
+
+.dark .bg-slate-100 {
+  background-color: #334155;
+}
+
+.dark .text-slate-900 {
+  color: #f8fafc;
+}
+
+.dark .text-slate-800,
+.dark .text-slate-700,
+.dark .text-slate-600 {
+  color: #e2e8f0;
+}
+
+.dark .text-slate-500,
+.dark .text-slate-400 {
+  color: #94a3b8;
+}
+
+.dark .text-brand-700,
+.dark .text-brand-600 {
+  color: #93c5fd;
+}
+
+.dark .border-slate-100,
+.dark .border-slate-200,
+.dark .border-slate-300 {
+  border-color: #334155;
+}
+
+.dark .border-brand-100,
+.dark .border-brand-200 {
+  border-color: #1e40af;
+}
+
+.dark .bg-brand-50 {
+  background-color: #172554;
+}
+
+.dark .btn-secondary,
+.dark .input {
+  border-color: #475569;
+  background-color: #1e293b;
+  color: #e2e8f0;
+}
+
+.dark .btn-secondary:hover {
+  background-color: #334155;
+}
+
+.dark .input::placeholder {
+  color: #94a3b8;
+}
+
+.dark .from-brand-50 {
+  --tw-gradient-from: #172554 var(--tw-gradient-from-position);
+  --tw-gradient-to: rgb(23 37 84 / 0) var(--tw-gradient-to-position);
+}
+
+.dark .to-white {
+  --tw-gradient-to: #1e293b var(--tw-gradient-to-position);
+}
+
+.dark .bg-green-50,
+.dark .bg-green-100 {
+  background-color: #052e16;
+}
+
+.dark .text-green-700,
+.dark .text-green-800 {
+  color: #86efac;
+}
+
+.dark .border-green-200 {
+  border-color: #166534;
+}
+
+.dark .bg-amber-50,
+.dark .bg-amber-100 {
+  background-color: #451a03;
+}
+
+.dark .text-amber-700,
+.dark .text-amber-900 {
+  color: #fcd34d;
+}
+
+.dark .border-amber-200 {
+  border-color: #92400e;
+}
+
+.dark .bg-red-50,
+.dark .bg-red-100 {
+  background-color: #450a0a;
+}
+
+.dark .text-red-600,
+.dark .text-red-700,
+.dark .text-red-800 {
+  color: #fca5a5;
+}
+
+.dark .border-red-200 {
+  border-color: #991b1b;
+}

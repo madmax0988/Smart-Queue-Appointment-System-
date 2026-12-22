@@ -30,7 +30,7 @@ smart-queue-system/
         ├── api/client.js       # Axios instance with auth + refresh interceptor
         ├── store/              # Zustand auth store, Socket.IO connection helper
         ├── components/         # Navbar, NotificationBell, ChatWidget, ProtectedRoute
-        └── pages/              # Landing, Login, Register, Customer/Staff/Admin dashboards, Booking, QueueTracking
+        └── pages/              # Landing, Login, Register, Customer/Staff/Admin dashboards, Booking, QueueTracking, Profile
 ```
 
 ## 2. How each major feature works
@@ -40,6 +40,8 @@ smart-queue-system/
 tokens are short-lived JWTs (15m default); refresh tokens are random 96-char
 secrets stored in the `RefreshToken` table with rotation on every use (old
 token is revoked, a new one issued) — see `POST /api/auth/refresh`.
+Authenticated users can update their display name with `PATCH /api/auth/me`;
+email and role are intentionally not editable through this endpoint.
 Role-based access control (`CUSTOMER`/`STAFF`/`ADMIN`) is enforced with the
 `authorize(...roles)` middleware on every sensitive route.
 

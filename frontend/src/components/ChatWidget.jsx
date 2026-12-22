@@ -5,6 +5,35 @@ import { useAuthStore } from '../store/authStore';
 const GREETING = { role: 'assistant', content: "Hi! I'm your appointment assistant. Ask me about services, bookings, or your queue status." };
 const SUGGESTIONS = ['What services are available?', 'Show my appointments', 'Where am I in the queue?'];
 
+function readChatSession(key) {
+  try {
+    return { sessionId: localStorage.getItem(key), error: '' };
+  } catch {
+    return {
+      sessionId: null,
+      error: 'Saved chat history is unavailable in this browser. You can still chat, but it may not persist after you leave.',
+    };
+  }
+}
+
+function saveChatSession(key, sessionId) {
+  try {
+    localStorage.setItem(key, sessionId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearChatSession(key) {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // Other pages listen for this and refetch, since the assistant can book,
 // cancel or reschedule on the user's behalf.
 export const DATA_CHANGED_EVENT = 'data:maybe-changed';
@@ -13,30 +42,49 @@ export default function ChatWidget() {
   const userId = useAuthStore((s) => s.user?.id);
   const storageKey = `smart-queue-chat-${userId}`;
   const [open, setOpen] = useState(false);
-  const [sessionId, setSessionId] = useState(() => localStorage.getItem(storageKey));
+  const [initialSession] = useState(() => readChatSession(storageKey));
+  const [sessionId, setSessionId] = useState(initialSession.sessionId);
   const [messages, setMessages] = useState([GREETING]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState('');
+  const [restoring, setRestoring] = useState(false);
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [error, setError] = useState(initialSession.error);
   const bottomRef = useRef(null);
   const inputRef = useRef(null);
   const restored = useRef(false);
 
+  const restoreConversation = useCallback(async () => {
+    if (!sessionId) return;
+    restored.current = true;
+    setRestoring(true);
+    setRestoreFailed(false);
+    setError('');
+    try {
+      const { data } = await client.get(`/chat/sessions/${sessionId}`);
+      if (data.data.length) setMessages(data.data.map((m) => ({ role: m.role, content: m.content })));
+    } catch (err) {
+      if (err?.response?.status === 404) {
+        const cleared = clearChatSession(storageKey);
+        setSessionId(null);
+        setMessages([GREETING]);
+        setRestoreFailed(false);
+        if (!cleared) setError('The previous chat no longer exists, but this browser could not clear its saved session ID.');
+      } else {
+        setError(`Could not restore your previous conversation. ${getErrorMessage(err)}`);
+        restored.current = false;
+        setRestoreFailed(true);
+      }
+    } finally {
+      setRestoring(false);
+    }
+  }, [sessionId, storageKey]);
+
   // Restore the previous conversation the first time the panel opens.
   useEffect(() => {
     if (!open || restored.current || !sessionId) return;
-    restored.current = true;
-    client
-      .get(`/chat/sessions/${sessionId}`)
-      .then(({ data }) => {
-        if (data.data.length) setMessages(data.data.map((m) => ({ role: m.role, content: m.content })));
-      })
-      .catch(() => {
-        // Session no longer exists: start fresh.
-        localStorage.removeItem(storageKey);
-        setSessionId(null);
-      });
-  }, [open, sessionId, storageKey]);
+    restoreConversation();
+  }, [open, sessionId, restoreConversation]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView?.({ behavior: 'smooth' });
@@ -67,7 +115,9 @@ export default function ChatWidget() {
       const { data } = await client.post('/chat', sessionId ? { message, sessionId } : { message });
       if (data.data.sessionId !== sessionId) {
         setSessionId(data.data.sessionId);
-        localStorage.setItem(storageKey, data.data.sessionId);
+        if (!saveChatSession(storageKey, data.data.sessionId)) {
+          setError('Your chat is available now, but this browser could not save it for your next visit.');
+        }
       }
       setMessages((prev) => [...prev, { role: 'assistant', content: data.data.reply }]);
       window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
@@ -82,49 +132,73 @@ export default function ChatWidget() {
   };
 
   const newChat = () => {
-    localStorage.removeItem(storageKey);
+    const cleared = clearChatSession(storageKey);
     setSessionId(null);
     setMessages([GREETING]);
-    setError('');
+    setRestoreFailed(false);
+    setError(cleared ? '' : 'The chat was reset for now, but this browser could not clear its saved session ID.');
+    restored.current = true;
   };
 
   return (
-    <div className="fixed bottom-5 right-5 z-30">
+    <div className="fixed bottom-4 right-4 z-30 sm:bottom-5 sm:right-5">
       {open && (
         <div
           role="dialog"
           aria-label="Appointment assistant"
-          className="mb-3 flex h-[28rem] max-h-[70vh] w-[calc(100vw-2.5rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
+          className="mb-3 flex h-[min(32rem,calc(100dvh-6rem))] max-h-[calc(100dvh-6rem)] w-[calc(100vw-2rem)] max-w-sm flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
         >
-          <div className="flex items-center justify-between bg-brand-600 px-4 py-3 text-white">
-            <span className="text-sm font-semibold">Smart Appointment Assistant</span>
+          <div className="flex items-center justify-between bg-brand-700 px-4 py-3 text-white">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15"><ChatIcon /></span>
+              <div>
+                <p className="text-sm font-semibold">Appointment assistant</p>
+                <p className="text-xs text-blue-100">Here to help with your visit</p>
+              </div>
+            </div>
             <div className="flex items-center gap-3">
               {messages.length > 1 && (
-                <button onClick={newChat} className="text-xs text-white/80 underline hover:text-white">New chat</button>
+                <button
+                  type="button"
+                  onClick={newChat}
+                  className="rounded px-2 py-1 text-xs font-medium text-white/90 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={sending || restoring}
+                >
+                  New chat
+                </button>
               )}
-              <button onClick={close} aria-label="Close chat" className="text-white/80 hover:text-white">✕</button>
+              <button type="button" onClick={close} aria-label="Close chat" className="rounded p-1 text-white/80 hover:bg-white/10 hover:text-white">✕</button>
             </div>
           </div>
-          <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3" aria-live="polite">
+          <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/60 px-3 py-4 sm:px-4" aria-live="polite">
             {messages.map((m, idx) => (
               <div
                 key={idx}
-                className={`max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-sm ${m.role === 'user' ? 'ml-auto bg-brand-600 text-white' : 'bg-slate-100 text-slate-800'}`}
+                className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm ${m.role === 'user' ? 'ml-auto rounded-br-md bg-brand-600 text-white' : 'rounded-bl-md border border-slate-100 bg-white text-slate-800'}`}
               >
                 {m.content}
               </div>
             ))}
-            {messages.length === 1 && !sending && (
+            {restoring && <div role="status" className="max-w-[88%] rounded-2xl rounded-bl-md border border-slate-100 bg-white px-3.5 py-2.5 text-sm text-slate-500">Restoring your conversation…</div>}
+            {messages.length === 1 && !sending && !restoring && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {SUGGESTIONS.map((s) => (
-                  <button key={s} onClick={() => send(s)} className="rounded-full border border-brand-500 px-3 py-1 text-xs text-brand-700 hover:bg-brand-50">
+                  <button type="button" key={s} onClick={() => send(s)} className="rounded-full border border-brand-200 bg-white px-3 py-1.5 text-xs font-medium text-brand-700 transition hover:border-brand-400 hover:bg-brand-50">
                     {s}
                   </button>
                 ))}
               </div>
             )}
-            {sending && <div className="max-w-[85%] rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-400">Thinking…</div>}
-            {error && <p role="alert" className="text-xs text-red-600">{error} Your message is back in the box — press Send to retry.</p>}
+            {sending && <div role="status" className="max-w-[88%] rounded-2xl rounded-bl-md border border-slate-100 bg-white px-3.5 py-2.5 text-sm text-slate-500">Thinking…</div>}
+            {error && (
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                <p>{error}</p>
+                {restoreFailed && sessionId && (
+                  <button type="button" onClick={restoreConversation} className="mt-1 font-semibold underline">Try restoring again</button>
+                )}
+                {!restoring && input && <p className="mt-1">Your message is ready to retry.</p>}
+              </div>
+            )}
             <div ref={bottomRef} />
           </div>
           <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="flex gap-2 border-t border-slate-100 p-2">
@@ -135,10 +209,10 @@ export default function ChatWidget() {
               placeholder="Ask about services, bookings, queue…"
               aria-label="Message"
               className="input"
-              disabled={sending}
+              disabled={sending || restoring}
               maxLength={2000}
             />
-            <button type="submit" className="btn-primary" disabled={sending || !input.trim()}>Send</button>
+            <button type="submit" className="btn-primary" disabled={sending || restoring || !input.trim()}>Send</button>
           </form>
         </div>
       )}
