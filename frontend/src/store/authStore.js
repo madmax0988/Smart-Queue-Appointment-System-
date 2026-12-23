@@ -3,34 +3,45 @@ import { disconnectSocket } from './socketStore';
 
 const STORAGE_KEY = 'smart-queue-auth';
 
-function loadInitial() {
+// Only the (non-secret) user profile is persisted, so the UI can render the
+// right chrome immediately. The access token lives in memory only, and the
+// refresh token is an HttpOnly cookie that JavaScript cannot read.
+function loadUser() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : { user: null, accessToken: null, refreshToken: null };
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    // Older versions stored tokens here too; rewrite without them.
+    if (parsed.accessToken || parsed.refreshToken) persistUser(parsed.user || null);
+    return parsed.user || null;
   } catch {
-    return { user: null, accessToken: null, refreshToken: null };
+    return null;
   }
 }
 
-function persist(state) {
+function persistUser(user) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    if (user) localStorage.setItem(STORAGE_KEY, JSON.stringify({ user }));
+    else localStorage.removeItem(STORAGE_KEY);
   } catch {
     // ignore storage failures (private mode, quota, etc.)
   }
 }
 
+const initialUser = loadUser();
+
 export const useAuthStore = create((set) => ({
-  ...loadInitial(),
-  setSession: (user, accessToken, refreshToken) => {
-    const next = { user, accessToken, refreshToken };
-    persist(next);
-    set(next);
+  user: initialUser,
+  accessToken: null,
+  // False while a remembered user's session is being restored from the cookie.
+  ready: !initialUser,
+  setSession: (user, accessToken) => {
+    persistUser(user);
+    set({ user, accessToken, ready: true });
   },
   clearSession: () => {
-    const next = { user: null, accessToken: null, refreshToken: null };
-    persist(next);
-    set(next);
+    persistUser(null);
+    set({ user: null, accessToken: null, ready: true });
     disconnectSocket();
   },
 }));

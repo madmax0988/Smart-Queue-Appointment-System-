@@ -1,7 +1,9 @@
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
-const { buildQueueSnapshot, startOfDay } = require('../services/queue.service');
+const { buildQueueSnapshot } = require('../services/queue.service');
+const { formatLocal, isValidDateString, localDateString } = require('../utils/timezone');
 const appointmentsService = require('../services/appointments.service');
+const { getOrGenerateDaySlots } = require('../services/slots.service');
 
 /**
  * Every tool receives `ctx` (the authenticated user's id/role, taken from the
@@ -28,32 +30,32 @@ async function getAvailableServices(ctx, args) {
 
 async function getAvailableSlots(ctx, args) {
   const { serviceId, date } = args;
-  const service = await prisma.service.findUnique({ where: { id: serviceId } });
+  const service = await prisma.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
   if (!service) return { error: 'Service not found' };
+  if (date && !isValidDateString(date)) return { error: 'Date must be a real date in YYYY-MM-DD format' };
 
-  const day = startOfDay(date || new Date());
-  const nextDay = new Date(day);
-  nextDay.setDate(nextDay.getDate() + 1);
+  const timezone = service.organization.timezone;
+  const now = new Date();
+  const { slots, day } = await getOrGenerateDaySlots(prisma, service, date, now);
 
-  const slots = await prisma.appointmentSlot.findMany({
-    where: { serviceId, startTime: { gte: day, lt: nextDay } },
-    orderBy: { startTime: 'asc' },
-  });
-
-  return slots
-    .filter((s) => s.bookedCount < s.capacity)
-    .map((s) => ({
-      slotId: s.id,
-      startTime: s.startTime,
-      endTime: s.endTime,
-      availableCapacity: s.capacity - s.bookedCount,
-    }));
+  return {
+    timezone,
+    date: localDateString(day, timezone),
+    slots: slots
+      .filter((s) => s.bookedCount < s.capacity && s.endTime > now)
+      .map((s) => ({
+        slotId: s.id,
+        startTimeLocal: formatLocal(s.startTime, timezone),
+        endTimeLocal: formatLocal(s.endTime, timezone),
+        availableCapacity: s.capacity - s.bookedCount,
+      })),
+  };
 }
 
 async function getMyAppointments(ctx) {
   const appointments = await prisma.appointment.findMany({
     where: { userId: ctx.userId },
-    include: { service: true, slot: true, queueEntry: true },
+    include: { service: { include: { organization: true } }, slot: true, queueEntry: true },
     orderBy: { createdAt: 'desc' },
     take: 20,
   });
@@ -61,7 +63,8 @@ async function getMyAppointments(ctx) {
     appointmentId: a.id,
     service: a.service.name,
     status: a.status,
-    startTime: a.slot.startTime,
+    startTimeLocal: formatLocal(a.slot.startTime, a.service.organization.timezone),
+    timezone: a.service.organization.timezone,
     tokenLabel: a.queueEntry ? a.queueEntry.tokenLabel : null,
   }));
 }

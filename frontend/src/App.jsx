@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import Navbar from './components/Navbar';
+import ChatWidget from './components/ChatWidget';
 import ProtectedRoute from './components/ProtectedRoute';
 import { useAuthStore } from './store/authStore';
 import { connectSocket } from './store/socketStore';
+import { restoreSession } from './api/client';
 
 import Landing from './pages/Landing';
 import Login from './pages/Login';
@@ -13,9 +15,16 @@ import Booking from './pages/Booking';
 import QueueTracking from './pages/QueueTracking';
 import StaffDashboard from './pages/StaffDashboard';
 import AdminDashboard from './pages/AdminDashboard';
+import NotFound from './pages/NotFound';
+import Profile from './pages/Profile';
 
 export default function App() {
   const accessToken = useAuthStore((s) => s.accessToken);
+  const user = useAuthStore((s) => s.user);
+
+  useEffect(() => {
+    restoreSession();
+  }, []);
 
   useEffect(() => {
     if (accessToken) connectSocket(accessToken);
@@ -48,7 +57,11 @@ export default function App() {
           path="/admin"
           element={<ProtectedRoute roles={['ADMIN']}><AdminDashboard /></ProtectedRoute>}
         />
+        <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
+      {/* One assistant for the whole customer session: its conversation survives page changes. */}
+      {user?.role === 'CUSTOMER' && <ChatWidget key={user.id} />}
     </div>
   );
 }

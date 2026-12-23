@@ -19,8 +19,8 @@ export default function Register() {
     setLoading(true);
     try {
       const { data } = await client.post('/auth/register', form);
-      const { user, accessToken, refreshToken } = data.data;
-      setSession(user, accessToken, refreshToken);
+      const { user, accessToken } = data.data;
+      setSession(user, accessToken);
       connectSocket(accessToken);
       navigate('/dashboard');
     } catch (err) {
@@ -37,19 +37,19 @@ export default function Register() {
         <p className="mb-6 text-sm text-slate-500">Book appointments and track queues in real time.</p>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="label">Full name</label>
-            <input className="input" required minLength={2} value={form.name} onChange={update('name')} />
+            <label className="label" htmlFor="reg-name">Full name</label>
+            <input id="reg-name" autoComplete="name" className="input" required minLength={2} value={form.name} onChange={update('name')} />
           </div>
           <div>
-            <label className="label">Email</label>
-            <input type="email" className="input" required value={form.email} onChange={update('email')} />
+            <label className="label" htmlFor="reg-email">Email</label>
+            <input id="reg-email" type="email" autoComplete="email" className="input" required value={form.email} onChange={update('email')} />
           </div>
           <div>
-            <label className="label">Password</label>
-            <input type="password" className="input" required minLength={8} value={form.password} onChange={update('password')} />
-            <p className="mt-1 text-xs text-slate-400">At least 8 characters.</p>
+            <label className="label" htmlFor="reg-password">Password</label>
+            <input id="reg-password" type="password" autoComplete="new-password" aria-describedby="reg-password-hint" className="input" required minLength={8} value={form.password} onChange={update('password')} />
+            <p id="reg-password-hint" className="mt-1 text-xs text-slate-400">At least 8 characters.</p>
           </div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
           <button type="submit" className="btn-primary w-full" disabled={loading}>
             {loading ? 'Creating account…' : 'Sign up'}
           </button>

@@ -29,8 +29,8 @@ const dbAvailable = !!process.env.DATABASE_URL;
     const service = await prisma.service.create({ data: { organizationId, name: 'Test Service', durationMinutes: 10, capacityPerSlot: 1 } });
     serviceId = service.id;
 
-    const start = new Date();
-    start.setHours(10, 0, 0, 0);
+    // Must be in the future: booking a slot that has already ended is rejected.
+    const start = new Date(Date.now() + 60 * 60000);
     const end = new Date(start.getTime() + 10 * 60000);
     const slot = await prisma.appointmentSlot.create({ data: { serviceId, startTime: start, endTime: end, capacity: 1 } });
     slotId = slot.id;
@@ -63,5 +63,19 @@ const dbAvailable = !!process.env.DATABASE_URL;
     const slot = await prisma.appointmentSlot.findUnique({ where: { id: slotId } });
     expect(slot.bookedCount).toBe(1);
     expect(slot.bookedCount).toBeLessThanOrEqual(slot.capacity);
+  });
+
+  it('releases a slot only once when cancellation requests race', async () => {
+    const appointment = await prisma.appointment.findFirst({ where: { slotId } });
+    const token = tokenFor(appointment.userId === userA.id ? userA : userB);
+    const [first, second] = await Promise.all([
+      request(app).delete(`/api/appointments/${appointment.id}`).set('Authorization', `Bearer ${token}`),
+      request(app).delete(`/api/appointments/${appointment.id}`).set('Authorization', `Bearer ${token}`),
+    ]);
+
+    expect([first.status, second.status].sort()).toEqual([200, 400]);
+    const slot = await prisma.appointmentSlot.findUnique({ where: { id: slotId } });
+    expect(slot.bookedCount).toBe(0);
+    expect(slot.bookedCount).toBeGreaterThanOrEqual(0);
   });
 });
