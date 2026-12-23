@@ -24,6 +24,15 @@ Rules you must always follow:
 
 const MAX_TOOL_ROUNDS = 5;
 const HISTORY_LIMIT = 30;
+const CHAT_HISTORY_DISPLAY_LIMIT = 100;
+
+function takeNewestMessages(messages, limit = CHAT_HISTORY_DISPLAY_LIMIT) {
+  const hasOlderMessages = messages.length > limit;
+  return {
+    messages: messages.slice(0, limit).reverse(),
+    hasOlderMessages,
+  };
+}
 
 /**
  * Turns stored messages (any order, possibly truncated to the newest N) into
@@ -163,9 +172,24 @@ const listSessions = asyncHandler(async (req, res) => {
 });
 
 const getSessionMessages = asyncHandler(async (req, res) => {
-  const session = await prisma.chatSession.findUnique({ where: { id: req.params.id }, include: { messages: { orderBy: { createdAt: 'asc' } } } });
+  const session = await prisma.chatSession.findUnique({
+    where: { id: req.params.id },
+    select: { id: true, userId: true },
+  });
   if (!session || session.userId !== req.user.id) throw new AppError('Chat session not found', 404);
-  res.json({ success: true, data: session.messages });
+
+  const recentMessages = await prisma.chatMessage.findMany({
+    where: { sessionId: session.id },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: CHAT_HISTORY_DISPLAY_LIMIT + 1,
+  });
+  res.json({ success: true, data: takeNewestMessages(recentMessages) });
 });
 
-module.exports = { sendMessage, listSessions, getSessionMessages, buildHistory };
+module.exports = {
+  sendMessage,
+  listSessions,
+  getSessionMessages,
+  buildHistory,
+  takeNewestMessages,
+};

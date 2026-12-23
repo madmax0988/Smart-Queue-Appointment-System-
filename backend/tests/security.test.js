@@ -13,7 +13,7 @@ const dbAvailable = !!process.env.DATABASE_URL;
 
 (dbAvailable ? describe : describe.skip)('Security regressions', () => {
   const stamp = Date.now();
-  let admin, staffA, customer, orgId, svcA, svcB, slotB, apptB, entryB, queueBId;
+  let admin, staffA, customer, orgId, svcA, svcB, slotB, slotB2, apptB, entryB, queueBId;
   const created = { userIds: [] };
 
   const auth = (u) => ({ Authorization: `Bearer ${signAccessToken(u)}` });
@@ -35,6 +35,10 @@ const dbAvailable = !!process.env.DATABASE_URL;
     const start = new Date(Date.now() + 3600_000);
     slotB = await prisma.appointmentSlot.create({
       data: { serviceId: svcB.id, startTime: start, endTime: new Date(start.getTime() + 600_000), capacity: 1 },
+    });
+    const laterStart = new Date(start.getTime() + 30 * 60_000);
+    slotB2 = await prisma.appointmentSlot.create({
+      data: { serviceId: svcB.id, startTime: laterStart, endTime: new Date(laterStart.getTime() + 600_000), capacity: 1 },
     });
     const res = await request(app)
       .post('/api/appointments')
@@ -80,8 +84,62 @@ const dbAvailable = !!process.env.DATABASE_URL;
     expect(entry.status).toBe('WAITING');
   });
 
-  it('rejects changes to a cancelled entry and never double-releases the seat', async () => {
+  it('blocks staff from cancelling or rescheduling appointments for unassigned services', async () => {
+    const cancel = await request(app)
+      .delete(`/api/appointments/${apptB.id}`)
+      .set(auth(staffA));
+    expect(cancel.status).toBe(403);
+
+    const reschedule = await request(app)
+      .patch(`/api/appointments/${apptB.id}`)
+      .set(auth(staffA))
+      .send({ newSlotId: slotB2.id });
+    expect(reschedule.status).toBe(403);
+
+    const appointment = await prisma.appointment.findUnique({ where: { id: apptB.id } });
+    const slot = await prisma.appointmentSlot.findUnique({ where: { id: slotB.id } });
+    expect(appointment.slotId).toBe(slotB.id);
+    expect(slot.bookedCount).toBe(1);
+  });
+
+  it('notifies the appointment owner when assigned staff reschedules', async () => {
     await prisma.staffAssignment.create({ data: { staffId: staffA.id, serviceId: svcB.id } });
+    const start = new Date(Date.now() + 2 * 3600_000);
+    const oldSlot = await prisma.appointmentSlot.create({
+      data: { serviceId: svcB.id, startTime: start, endTime: new Date(start.getTime() + 600_000), capacity: 1 },
+    });
+    const newStart = new Date(start.getTime() + 30 * 60_000);
+    const newSlot = await prisma.appointmentSlot.create({
+      data: { serviceId: svcB.id, startTime: newStart, endTime: new Date(newStart.getTime() + 600_000), capacity: 1 },
+    });
+    const booking = await request(app)
+      .post('/api/appointments')
+      .set(auth(customer))
+      .send({ serviceId: svcB.id, slotId: oldSlot.id });
+    expect(booking.status).toBe(201);
+
+    const reschedule = await request(app)
+      .patch(`/api/appointments/${booking.body.data.appointment.id}`)
+      .set(auth(staffA))
+      .send({ newSlotId: newSlot.id });
+    expect(reschedule.status).toBe(200);
+
+    const customerNotification = await prisma.notification.findFirst({
+      where: { userId: customer.id, type: 'APPOINTMENT_RESCHEDULED' },
+      orderBy: { createdAt: 'desc' },
+    });
+    const staffNotification = await prisma.notification.findFirst({
+      where: { userId: staffA.id, type: 'APPOINTMENT_RESCHEDULED' },
+    });
+    expect(customerNotification).not.toBeNull();
+    expect(staffNotification).toBeNull();
+  });
+
+  it('rejects changes to a cancelled entry and never double-releases the seat', async () => {
+    await prisma.staffAssignment.createMany({
+      data: [{ staffId: staffA.id, serviceId: svcB.id }],
+      skipDuplicates: true,
+    });
 
     const first = await request(app)
       .patch(`/api/queues/service/${svcB.id}/entries/${entryB}`)

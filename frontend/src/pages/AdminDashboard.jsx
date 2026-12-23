@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import client, { getErrorMessage } from '../api/client';
 import { DEFAULT_TIMEZONE, todayInTz } from '../utils/time';
 import { DailyChart, StatusBar, Legend } from '../components/charts';
@@ -39,9 +39,17 @@ function Analytics() {
   const [filters, setFilters] = useState({ organizationId: '', from: addDaysYmd(today, -29), to: today });
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [organizationError, setOrganizationError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { client.get('/organizations').then((r) => setOrgs(r.data.data)).catch(() => {}); }, []);
+  const loadOrganizations = useCallback(() => {
+    setOrganizationError('');
+    client
+      .get('/organizations')
+      .then((r) => setOrgs(r.data.data))
+      .catch((err) => setOrganizationError(getErrorMessage(err)));
+  }, []);
+  useEffect(() => { loadOrganizations(); }, [loadOrganizations]);
 
   const invalid = !filters.from || !filters.to || filters.from > filters.to;
 
@@ -74,6 +82,12 @@ function Analytics() {
 
   return (
     <div>
+      {organizationError && (
+        <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <span>{organizationError}</span>
+          <button type="button" className="shrink-0 font-semibold underline" onClick={loadOrganizations}>Retry organizations</button>
+        </div>
+      )}
       <div className="mb-5 flex flex-wrap items-end gap-3">
         <div>
           <label className="label" htmlFor="an-org">Organization</label>
@@ -245,12 +259,18 @@ function Services() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true);
-    client.get('/organizations').then((r) => setOrgs(r.data.data));
-    client.get('/services').then((r) => setServices(r.data.data)).catch((err) => setError(getErrorMessage(err))).finally(() => setLoading(false));
-  };
-  useEffect(load, []);
+    setError('');
+    Promise.all([client.get('/organizations'), client.get('/services')])
+      .then(([organizationsResponse, servicesResponse]) => {
+        setOrgs(organizationsResponse.data.data);
+        setServices(servicesResponse.data.data);
+      })
+      .catch((err) => setError(getErrorMessage(err)))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -326,12 +346,18 @@ function Staff() {
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const load = () => {
+  const load = useCallback(() => {
     setLoading(true);
-    client.get('/services').then((r) => setServices(r.data.data));
-    client.get('/admin/staff').then((r) => setStaff(r.data.data)).catch((err) => setError(getErrorMessage(err))).finally(() => setLoading(false));
-  };
-  useEffect(load, []);
+    setError('');
+    Promise.all([client.get('/services'), client.get('/admin/staff')])
+      .then(([servicesResponse, staffResponse]) => {
+        setServices(servicesResponse.data.data);
+        setStaff(staffResponse.data.data);
+      })
+      .catch((err) => setError(getErrorMessage(err)))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
   const toggleService = (id) => {
     setForm((f) => ({
@@ -416,12 +442,22 @@ function Staff() {
 
 function SlotGenerator() {
   const [services, setServices] = useState([]);
+  const [loadingServices, setLoadingServices] = useState(true);
   const [form, setForm] = useState({ serviceId: '', date: todayInTz(), startHour: 9, endHour: 17 });
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => { client.get('/services').then((r) => setServices(r.data.data)); }, []);
+  const loadServices = useCallback(() => {
+    setLoadingServices(true);
+    setError('');
+    client
+      .get('/services')
+      .then((r) => setServices(r.data.data))
+      .catch((err) => setError(getErrorMessage(err)))
+      .finally(() => setLoadingServices(false));
+  }, []);
+  useEffect(() => { loadServices(); }, [loadServices]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -448,8 +484,14 @@ function SlotGenerator() {
     <div className="card max-w-md">
       <h2 className="mb-4 font-semibold">Generate slots for a day</h2>
       <form onSubmit={submit} className="space-y-3">
-        <select className="input" required disabled={submitting} value={form.serviceId} onChange={(e) => setForm({ ...form, serviceId: e.target.value })}>
-          <option value="">Select service</option>
+        {error && (
+          <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            <p>{error}</p>
+            {services.length === 0 && <button type="button" className="mt-1 font-semibold underline" onClick={loadServices} disabled={loadingServices}>Retry services</button>}
+          </div>
+        )}
+        <select className="input" required disabled={submitting || loadingServices} value={form.serviceId} onChange={(e) => setForm({ ...form, serviceId: e.target.value })}>
+          <option value="">{loadingServices ? 'Loading services…' : 'Select service'}</option>
           {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
         <input className="input" type="date" disabled={submitting} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} />
@@ -457,7 +499,6 @@ function SlotGenerator() {
           <input className="input" type="number" min={0} max={23} disabled={submitting} value={form.startHour} onChange={(e) => setForm({ ...form, startHour: e.target.value })} />
           <input className="input" type="number" min={1} max={24} disabled={submitting} value={form.endHour} onChange={(e) => setForm({ ...form, endHour: e.target.value })} />
         </div>
-        {error && <p className="text-sm text-red-600">{error}</p>}
         {message && <p className="text-sm text-green-600">{message}</p>}
         <button className="btn-primary w-full" type="submit" disabled={submitting}>{submitting ? 'Generating…' : 'Generate'}</button>
       </form>

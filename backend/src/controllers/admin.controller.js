@@ -4,21 +4,34 @@ const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { resolveRange, buildAnalytics } = require('../services/analytics.service');
 const { DEFAULT_TIMEZONE, startOfZonedDay, startOfNextZonedDay } = require('../utils/timezone');
+const { revokeStaffServiceAccess, revokeUserSockets } = require('../sockets');
 
 const createStaff = asyncHandler(async (req, res) => {
   const { name, email, password, serviceIds = [] } = req.body;
-
-  const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing) throw new AppError('An account with this email already exists', 409);
-
   const passwordHash = await bcrypt.hash(password, 12);
-  const staff = await prisma.user.create({ data: { name, email, passwordHash, role: 'STAFF' } });
+  const uniqueServiceIds = [...new Set(serviceIds)];
 
-  if (serviceIds.length) {
-    await prisma.staffAssignment.createMany({
-      data: serviceIds.map((serviceId) => ({ staffId: staff.id, serviceId })),
-      skipDuplicates: true,
+  let staff;
+  try {
+    staff = await prisma.$transaction(async (tx) => {
+      if (uniqueServiceIds.length) {
+        const serviceCount = await tx.service.count({ where: { id: { in: uniqueServiceIds } } });
+        if (serviceCount !== uniqueServiceIds.length) {
+          throw new AppError('One or more selected services do not exist', 404);
+        }
+      }
+
+      const created = await tx.user.create({ data: { name, email, passwordHash, role: 'STAFF' } });
+      if (uniqueServiceIds.length) {
+        await tx.staffAssignment.createMany({
+          data: uniqueServiceIds.map((serviceId) => ({ staffId: created.id, serviceId })),
+        });
+      }
+      return created;
     });
+  } catch (err) {
+    if (err.code === 'P2002') throw new AppError('An account with this email already exists', 409);
+    throw err;
   }
 
   res.status(201).json({ success: true, data: { id: staff.id, name: staff.name, email: staff.email, role: staff.role } });
@@ -71,7 +84,10 @@ const updateStaff = asyncHandler(async (req, res) => {
 
   const updated = await prisma.user.update({ where: { id: staff.id }, data });
   // A password reset signs the person out everywhere.
-  if (password !== undefined) await prisma.refreshToken.deleteMany({ where: { userId: staff.id } });
+  if (password !== undefined) {
+    await prisma.refreshToken.deleteMany({ where: { userId: staff.id } });
+    revokeUserSockets(staff.id);
+  }
 
   res.json({ success: true, data: { id: updated.id, name: updated.name, email: updated.email, role: updated.role } });
 });
@@ -79,6 +95,7 @@ const updateStaff = asyncHandler(async (req, res) => {
 const deleteStaff = asyncHandler(async (req, res) => {
   const staff = await findStaffOr404(req.params.id);
   await prisma.user.delete({ where: { id: staff.id } }); // assignments and tokens cascade
+  revokeUserSockets(staff.id);
   res.json({ success: true, data: null });
 });
 
@@ -88,6 +105,7 @@ const unassignStaff = asyncHandler(async (req, res) => {
     where: { staffId: req.params.id, serviceId: req.params.serviceId },
   });
   if (count === 0) throw new AppError('That service is not assigned to this staff member', 404);
+  revokeStaffServiceAccess(req.params.id, req.params.serviceId);
   res.json({ success: true, data: null });
 });
 

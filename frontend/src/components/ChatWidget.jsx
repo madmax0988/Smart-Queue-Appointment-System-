@@ -4,6 +4,7 @@ import { useAuthStore } from '../store/authStore';
 
 const GREETING = { role: 'assistant', content: "Hi! I'm your appointment assistant. Ask me about services, bookings, or your queue status." };
 const SUGGESTIONS = ['What services are available?', 'Show my appointments', 'Where am I in the queue?'];
+const MAX_VISIBLE_MESSAGES = 100;
 
 function readChatSession(key) {
   try {
@@ -45,6 +46,7 @@ export default function ChatWidget() {
   const [initialSession] = useState(() => readChatSession(storageKey));
   const [sessionId, setSessionId] = useState(initialSession.sessionId);
   const [messages, setMessages] = useState([GREETING]);
+  const [historyTruncated, setHistoryTruncated] = useState(false);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -62,12 +64,14 @@ export default function ChatWidget() {
     setError('');
     try {
       const { data } = await client.get(`/chat/sessions/${sessionId}`);
-      if (data.data.length) setMessages(data.data.map((m) => ({ role: m.role, content: m.content })));
+      setMessages(data.data.messages.map((m) => ({ role: m.role, content: m.content })));
+      setHistoryTruncated(data.data.hasOlderMessages);
     } catch (err) {
       if (err?.response?.status === 404) {
         const cleared = clearChatSession(storageKey);
         setSessionId(null);
         setMessages([GREETING]);
+        setHistoryTruncated(false);
         setRestoreFailed(false);
         if (!cleared) setError('The previous chat no longer exists, but this browser could not clear its saved session ID.');
       } else {
@@ -106,7 +110,8 @@ export default function ChatWidget() {
     const message = text.trim();
     if (!message || sending) return;
 
-    setMessages((prev) => [...prev, { role: 'user', content: message }]);
+    if (messages.length >= MAX_VISIBLE_MESSAGES) setHistoryTruncated(true);
+    setMessages((prev) => [...prev, { role: 'user', content: message }].slice(-MAX_VISIBLE_MESSAGES));
     setInput('');
     setSending(true);
     setError('');
@@ -119,7 +124,7 @@ export default function ChatWidget() {
           setError('Your chat is available now, but this browser could not save it for your next visit.');
         }
       }
-      setMessages((prev) => [...prev, { role: 'assistant', content: data.data.reply }]);
+      setMessages((prev) => [...prev, { role: 'assistant', content: data.data.reply }].slice(-MAX_VISIBLE_MESSAGES));
       window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
     } catch (err) {
       // Take the failed message back out and return it to the box so it can be resent.
@@ -135,6 +140,7 @@ export default function ChatWidget() {
     const cleared = clearChatSession(storageKey);
     setSessionId(null);
     setMessages([GREETING]);
+    setHistoryTruncated(false);
     setRestoreFailed(false);
     setError(cleared ? '' : 'The chat was reset for now, but this browser could not clear its saved session ID.');
     restored.current = true;
@@ -171,6 +177,9 @@ export default function ChatWidget() {
             </div>
           </div>
           <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50/60 px-3 py-4 sm:px-4" aria-live="polite">
+            {historyTruncated && (
+              <p role="status" className="text-center text-xs text-slate-500">Showing recent messages. Older conversation history is not displayed here.</p>
+            )}
             {messages.map((m, idx) => (
               <div
                 key={idx}

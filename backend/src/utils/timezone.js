@@ -19,6 +19,12 @@ function isValidTimeZone(tz) {
   }
 }
 
+function isValidDateString(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function getParts(utcMs, tz) {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: tz,
@@ -59,8 +65,19 @@ function localDateString(date, tz) {
  * string (that calendar day) or anything Date-parsable (the day containing it).
  */
 function startOfZonedDay(input, tz = DEFAULT_TIMEZONE) {
-  let ymd = typeof input === 'string' ? /^(\d{4})-(\d{2})-(\d{2})/.exec(input) : null;
-  if (!ymd) ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(localDateString(input || new Date(), tz));
+  let ymd;
+  if (typeof input === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(input)) {
+      if (!isValidDateString(input)) throw new RangeError('Date must be a real date in YYYY-MM-DD format');
+      ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input);
+    } else {
+      const instant = new Date(input);
+      if (Number.isNaN(instant.getTime())) throw new RangeError('Date must be a valid date');
+      ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(localDateString(instant, tz));
+    }
+  } else {
+    ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(localDateString(input || new Date(), tz));
+  }
   return zonedTimeToUtc(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]), 0, 0, tz);
 }
 
@@ -81,6 +98,7 @@ function formatLocal(date, tz = DEFAULT_TIMEZONE) {
 module.exports = {
   DEFAULT_TIMEZONE,
   isValidTimeZone,
+  isValidDateString,
   zonedTimeToUtc,
   localDateString,
   startOfZonedDay,

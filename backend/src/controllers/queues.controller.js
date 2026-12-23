@@ -6,6 +6,14 @@ const { startOfZonedDay } = require('../utils/timezone');
 const { notify, emitQueueUpdate, emitToUser } = require('../services/notification.service');
 const { canTransition } = require('../services/queueTransitions');
 
+async function notifyAfterQueueCommit(userId, message, type) {
+  try {
+    await notify(userId, message, type);
+  } catch (err) {
+    console.error('Failed to notify customer after queue update:', err);
+  }
+}
+
 async function ensureStaffCanAccessService(user, serviceId, tx = prisma) {
   if (user.role === 'ADMIN') return;
   if (user.role === 'STAFF') {
@@ -101,14 +109,22 @@ const callNext = asyncHandler(async (req, res) => {
   emitQueueUpdate(serviceId, snapshot);
 
   if (result.called) {
-    await notify(result.called.appointment.userId, `Your token ${result.called.tokenLabel} has been called. Please proceed.`, 'TOKEN_CALLED');
+    await notifyAfterQueueCommit(
+      result.called.appointment.userId,
+      `Your token ${result.called.tokenLabel} has been called. Please proceed.`,
+      'TOKEN_CALLED'
+    );
     emitToUser(result.called.appointment.userId, 'token:called', { tokenLabel: result.called.tokenLabel });
   }
 
   const upNext = snapshot.entries.find((e) => e.position === 1);
   if (upNext) {
     const nextEntry = await prisma.queueEntry.findUnique({ where: { id: upNext.id }, include: { appointment: true } });
-    await notify(nextEntry.appointment.userId, `Your turn is approaching. Token ${upNext.tokenLabel} is next.`, 'TURN_APPROACHING');
+    await notifyAfterQueueCommit(
+      nextEntry.appointment.userId,
+      `Your turn is approaching. Token ${upNext.tokenLabel} is next.`,
+      'TURN_APPROACHING'
+    );
   }
 
   res.json({ success: true, data: snapshot });

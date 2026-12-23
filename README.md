@@ -63,6 +63,9 @@ incremented inside the locked transaction, producing labels like `A-27`.
 `CANCELLED`), and positions are recomputed (`reindexPositions`) whenever an
 entry leaves the waiting set.
 
+Availability reads generate missing slots automatically only for the next
+30 days. Admins can generate slots farther ahead explicitly.
+
 **Real-time updates** — `backend/src/sockets/index.js` +
 `services/notification.service.js`. Socket.IO authenticates connections with
 the same JWT used for REST calls. Clients join `user:<id>` (personal
@@ -156,12 +159,17 @@ npx prisma migrate dev --name init   # creates tables
 npm run seed                          # demo org, services, slots, and 3 accounts
 ```
 
-Seeded accounts (password `Password123!` for all):
+Seeded accounts (password `Password123!` for all; local development only):
 - `admin@smartqueue.dev` — ADMIN
 - `staff@smartqueue.dev` — STAFF (assigned to "General Consultation")
 - `customer@smartqueue.dev` — CUSTOMER
 
+Never run the seed script against production. It contains public demo credentials and refuses to run when `NODE_ENV=production`.
+
 ## 6. Running the app
+
+Use Node.js 20.x or 22+ (Node.js 21 is not supported by the selected Vite and
+development tooling versions).
 
 **Backend** (from `backend/`):
 ```bash
@@ -198,11 +206,14 @@ Tests that need a database automatically skip (rather than fail) if
 ## 8. Deployment
 
 1. **Database**: provision managed PostgreSQL (Neon, Supabase, RDS, Railway).
-   Run `npx prisma migrate deploy` against it once.
+   Run `npx prisma migrate deploy` against it once. Do not run `npm run seed`
+   against production; create or promote the first admin using a controlled
+   database-only bootstrap process instead.
 2. **Backend**: deploy `backend/` to Render/Railway (needs a host that
    supports long-lived WebSocket connections for Socket.IO). Set all env
-   vars from §4, plus `NODE_ENV=production` and `CORS_ORIGIN` pointing at
-   your deployed frontend URL.
+   vars from §4, plus `NODE_ENV=production` and `CORS_ORIGIN` containing the
+   exact deployed frontend origins, comma-separated if needed. Avoid wildcard
+   or prefix-based preview origins.
 3. **Frontend**: deploy `frontend/` to Vercel/Netlify. Set `VITE_API_URL`
    and `VITE_SOCKET_URL` to your backend's public URL.
 4. Re-run `npm run seed` against production only if you want demo data

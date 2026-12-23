@@ -40,14 +40,27 @@ const dbAvailable = !!process.env.DATABASE_URL;
   });
 
   it('generates slots in the organization timezone, not the server timezone', async () => {
-    const ist = await request(app).get('/api/slots').query({ serviceId: svcIst.id, date: '2030-01-15' });
+    const publicDate = localDateString(new Date(Date.now() + 5 * 24 * 60 * 60 * 1000), TZ);
+    const ist = await request(app).get('/api/slots').query({ serviceId: svcIst.id, date: publicDate });
     expect(ist.status).toBe(200);
     expect(ist.body.data).toHaveLength(8); // 09:00-17:00, 60 min
-    expect(ist.body.data[0].startTime).toBe('2030-01-15T03:30:00.000Z'); // 09:00 IST
+    expect(ist.body.data[0].startTime).toBe(`${publicDate}T03:30:00.000Z`); // 09:00 IST
     expect(ist.body.meta.timezone).toBe(TZ);
 
-    const ny = await request(app).get('/api/slots').query({ serviceId: svcNy.id, date: '2030-01-15' });
-    expect(ny.body.data[0].startTime).toBe('2030-01-15T14:00:00.000Z'); // 09:00 EST
+    const ny = await request(app).get('/api/slots').query({ serviceId: svcNy.id, date: publicDate });
+    expect(ny.status).toBe(200);
+    const nyLocalStart = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(ny.body.data[0].startTime));
+    const nyLocalValues = Object.fromEntries(nyLocalStart.map(({ type, value }) => [type, value]));
+    expect(`${nyLocalValues.year}-${nyLocalValues.month}-${nyLocalValues.day} ${nyLocalValues.hour}:${nyLocalValues.minute}`)
+      .toBe(`${publicDate} 09:00`);
   });
 
   it('admin slot generation honours the organization timezone and validates hours', async () => {

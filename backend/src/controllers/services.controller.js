@@ -44,16 +44,22 @@ const update = asyncHandler(async (req, res) => {
 });
 
 const remove = asyncHandler(async (req, res) => {
-  const existing = await prisma.service.findUnique({ where: { id: req.params.id } });
-  if (!existing) throw new AppError('Service not found', 404);
-  const active = await countActiveUpcoming({ id: req.params.id });
-  if (active > 0) {
-    throw new AppError(
-      `Cannot delete: ${active} upcoming appointment(s) are still booked. Cancel or complete them first.`,
-      409
-    );
-  }
-  await prisma.service.delete({ where: { id: req.params.id } });
+  await prisma.$transaction(async (tx) => {
+    const [service] = await tx.$queryRaw`
+      SELECT id FROM "Service" WHERE id = ${req.params.id} FOR UPDATE
+    `;
+    if (!service) throw new AppError('Service not found', 404);
+
+    // Booking takes a conflicting service lock before creating an appointment.
+    const active = await countActiveUpcoming({ id: req.params.id }, new Date(), tx);
+    if (active > 0) {
+      throw new AppError(
+        `Cannot delete: ${active} upcoming appointment(s) are still booked. Cancel or complete them first.`,
+        409
+      );
+    }
+    await tx.service.delete({ where: { id: req.params.id } });
+  });
   res.json({ success: true, data: null });
 });
 

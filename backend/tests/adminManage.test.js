@@ -98,6 +98,19 @@ const dbAvailable = !!process.env.DATABASE_URL;
     expect(login.status).toBe(200);
   });
 
+  it('does not leave an orphan staff account when a requested service is missing', async () => {
+    const email = `am-orphan-${stamp}@test.dev`;
+    const response = await api('post', '/admin/staff').send({
+      name: 'Incomplete Staff',
+      email,
+      password: 'Password123!',
+      serviceIds: ['00000000-0000-4000-8000-000000000099'],
+    });
+
+    expect(response.status).toBe(404);
+    expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
+  });
+
   it('staff endpoints never touch admins or customers', async () => {
     expect((await api('patch', `/admin/staff/${customer.id}`).send({ name: 'Nope' })).status).toBe(404);
     expect((await api('delete', `/admin/staff/${admin.id}`)).status).toBe(404);

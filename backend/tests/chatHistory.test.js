@@ -1,4 +1,7 @@
-const { buildHistory } = require('../src/ai/chatController');
+const {
+  buildHistory,
+  takeNewestMessages,
+} = require('../src/ai/chatController');
 
 describe('buildHistory', () => {
   const m = (role, content, iso) => ({ role, content, createdAt: new Date(iso) });
@@ -10,6 +13,38 @@ describe('buildHistory', () => {
       m('user', 'third', '2026-12-23T10:00:03Z'),
     ];
     expect(buildHistory(msgs).map((x) => x.content)).toEqual(['first', 'second', 'third']);
+  });
+
+  describe('takeNewestMessages', () => {
+    it('returns the newest messages in chronological order and reports truncation', () => {
+      const newestFirst = [
+        { id: '3', content: 'newest' },
+        { id: '2', content: 'middle' },
+        { id: '1', content: 'oldest' },
+      ];
+
+      expect(takeNewestMessages(newestFirst, 2)).toEqual({
+        messages: [newestFirst[1], newestFirst[0]],
+        hasOlderMessages: true,
+      });
+    });
+
+    it('does not report truncation when all messages fit', () => {
+      expect(takeNewestMessages([{ content: 'only' }])).toEqual({
+        messages: [{ content: 'only' }],
+        hasOlderMessages: false,
+      });
+    });
+
+    it('bounds the default history response to the newest messages', () => {
+      const newestFirst = Array.from({ length: 101 }, (_, index) => ({ content: `${101 - index}` }));
+      const result = takeNewestMessages(newestFirst);
+
+      expect(result.messages).toHaveLength(100);
+      expect(result.messages[0].content).toBe('2');
+      expect(result.messages[99].content).toBe('101');
+      expect(result.hasOlderMessages).toBe(true);
+    });
   });
 
   it('drops leading assistant turns left over from truncation', () => {

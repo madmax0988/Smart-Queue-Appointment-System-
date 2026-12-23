@@ -3,6 +3,30 @@ const AppError = require('../utils/AppError');
 const { getOrCreateQueue, generateNextToken, buildQueueSnapshot, reindexPositions } = require('./queue.service');
 const { notify, emitQueueUpdate } = require('./notification.service');
 
+async function lockAppointment(tx, appointmentId) {
+  const [locked] = await tx.$queryRaw`
+    SELECT id FROM "Appointment" WHERE id = ${appointmentId} FOR UPDATE
+  `;
+  if (!locked) throw new AppError('Appointment not found', 404);
+}
+
+async function assertCanManageAppointment(tx, userId, role, appointment) {
+  if (role === 'CUSTOMER') {
+    if (appointment.userId !== userId) {
+      throw new AppError('You are not authorized to change this appointment', 403);
+    }
+    return;
+  }
+  if (role === 'STAFF') {
+    const assignment = await tx.staffAssignment.findUnique({
+      where: { staffId_serviceId: { staffId: userId, serviceId: appointment.serviceId } },
+    });
+    if (!assignment) throw new AppError('You are not assigned to this service', 403);
+    return;
+  }
+  if (role !== 'ADMIN') throw new AppError('You do not have permission to change this appointment', 403);
+}
+
 /**
  * Post-commit side effects (notification row, socket broadcast). The booking /
  * cancellation / reschedule has already been committed at this point, so a
@@ -22,6 +46,22 @@ async function afterCommit(label, fn) {
  */
 async function bookAppointment(userId, serviceId, slotId) {
   const result = await prisma.$transaction(async (tx) => {
+    const serviceInfo = await tx.service.findUnique({ where: { id: serviceId }, select: { id: true, organizationId: true } });
+    if (!serviceInfo) throw new AppError('Service not found', 404);
+
+    const [organizationLock] = await tx.$queryRaw`
+      SELECT id FROM "Organization" WHERE id = ${serviceInfo.organizationId} FOR KEY SHARE
+    `;
+    if (!organizationLock) throw new AppError('Organization not found', 404);
+
+    const [serviceLock] = await tx.$queryRaw`
+      SELECT id FROM "Service" WHERE id = ${serviceId} FOR KEY SHARE
+    `;
+    if (!serviceLock) throw new AppError('Service not found', 404);
+
+    const service = await tx.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
+    if (!service) throw new AppError('Service not found', 404);
+
     const [lockedSlot] = await tx.$queryRaw`
       SELECT * FROM "AppointmentSlot" WHERE id = ${slotId} FOR UPDATE
     `;
@@ -33,9 +73,6 @@ async function bookAppointment(userId, serviceId, slotId) {
     if (lockedSlot.bookedCount >= lockedSlot.capacity) {
       throw new AppError('This time slot is fully booked. Please choose another slot.', 409);
     }
-
-    const service = await tx.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
-    if (!service) throw new AppError('Service not found', 404);
 
     const existing = await tx.appointment.findFirst({
       where: { userId, slotId, status: { in: ['CONFIRMED', 'PENDING'] } },
@@ -76,20 +113,28 @@ async function bookAppointment(userId, serviceId, slotId) {
 
 async function cancelAppointment(userId, role, appointmentId) {
   const result = await prisma.$transaction(async (tx) => {
+    await lockAppointment(tx, appointmentId);
     const appointment = await tx.appointment.findUnique({
       where: { id: appointmentId },
       include: { queueEntry: true, slot: true, service: true },
     });
     if (!appointment) throw new AppError('Appointment not found', 404);
-    if (appointment.userId !== userId && role === 'CUSTOMER') {
-      throw new AppError('You are not authorized to cancel this appointment', 403);
-    }
+    await assertCanManageAppointment(tx, userId, role, appointment);
     if (['CANCELLED', 'COMPLETED'].includes(appointment.status)) {
       throw new AppError('This appointment cannot be cancelled', 400);
     }
 
-    await tx.appointment.update({ where: { id: appointmentId }, data: { status: 'CANCELLED' } });
-    await tx.appointmentSlot.update({ where: { id: appointment.slotId }, data: { bookedCount: { decrement: 1 } } });
+    const changed = await tx.appointment.updateMany({
+      where: { id: appointmentId, status: appointment.status, slotId: appointment.slotId },
+      data: { status: 'CANCELLED' },
+    });
+    if (changed.count === 0) throw new AppError('This appointment was just updated. Please refresh.', 409);
+
+    const released = await tx.appointmentSlot.updateMany({
+      where: { id: appointment.slotId, bookedCount: { gt: 0 } },
+      data: { bookedCount: { decrement: 1 } },
+    });
+    if (released.count === 0) throw new AppError('The appointment slot count is inconsistent. Please contact support.', 409);
 
     if (appointment.queueEntry) {
       await tx.queueEntry.update({ where: { id: appointment.queueEntry.id }, data: { status: 'CANCELLED' } });
@@ -115,14 +160,13 @@ async function cancelAppointment(userId, role, appointmentId) {
 
 async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
   const result = await prisma.$transaction(async (tx) => {
+    await lockAppointment(tx, appointmentId);
     const appointment = await tx.appointment.findUnique({
       where: { id: appointmentId },
       include: { queueEntry: true, service: { include: { organization: true } } },
     });
     if (!appointment) throw new AppError('Appointment not found', 404);
-    if (appointment.userId !== userId && role === 'CUSTOMER') {
-      throw new AppError('You are not authorized to reschedule this appointment', 403);
-    }
+    await assertCanManageAppointment(tx, userId, role, appointment);
     if (['CANCELLED', 'COMPLETED'].includes(appointment.status)) {
       throw new AppError('This appointment cannot be rescheduled', 400);
     }
@@ -139,10 +183,20 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
     if (new Date(newSlot.endTime) <= new Date()) throw new AppError('That time slot has already passed.', 409);
     if (newSlot.bookedCount >= newSlot.capacity) throw new AppError('New slot is fully booked', 409);
 
-    await tx.appointmentSlot.update({ where: { id: newSlotId }, data: { bookedCount: { increment: 1 } } });
-    await tx.appointmentSlot.update({ where: { id: appointment.slotId }, data: { bookedCount: { decrement: 1 } } });
+    const changed = await tx.appointment.updateMany({
+      where: { id: appointmentId, status: appointment.status, slotId: appointment.slotId },
+      data: { slotId: newSlotId, status: 'CONFIRMED' },
+    });
+    if (changed.count === 0) throw new AppError('This appointment was just updated. Please refresh.', 409);
 
-    const updated = await tx.appointment.update({ where: { id: appointmentId }, data: { slotId: newSlotId, status: 'CONFIRMED' } });
+    await tx.appointmentSlot.update({ where: { id: newSlotId }, data: { bookedCount: { increment: 1 } } });
+    const released = await tx.appointmentSlot.updateMany({
+      where: { id: appointment.slotId, bookedCount: { gt: 0 } },
+      data: { bookedCount: { decrement: 1 } },
+    });
+    if (released.count === 0) throw new AppError('The appointment slot count is inconsistent. Please contact support.', 409);
+
+    const updated = await tx.appointment.findUnique({ where: { id: appointmentId } });
 
     const oldQueueId = appointment.queueEntry?.queueId;
     const queue = await getOrCreateQueue(tx, appointment.serviceId, newSlot.startTime, appointment.service.organization.timezone);
@@ -176,7 +230,7 @@ async function rescheduleAppointment(userId, role, appointmentId, newSlotId) {
 
   await afterCommit('reschedule:notify', () =>
     notify(
-      userId,
+      result.appointment.userId,
       `Your appointment for ${result.service.name} was rescheduled. Your new token is ${result.queueEntry.tokenLabel}.`,
       'APPOINTMENT_RESCHEDULED'
     )

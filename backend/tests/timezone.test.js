@@ -1,5 +1,6 @@
 const {
   isValidTimeZone,
+  isValidDateString,
   zonedTimeToUtc,
   localDateString,
   startOfZonedDay,
@@ -14,6 +15,17 @@ describe('timezone helpers', () => {
     expect(isValidTimeZone('Mars/Olympus')).toBe(false);
     expect(isValidTimeZone('')).toBe(false);
     expect(isValidTimeZone(undefined)).toBe(false);
+  });
+
+  it('accepts only real YYYY-MM-DD dates', () => {
+    expect(isValidDateString('2026-02-28')).toBe(true);
+    expect(isValidDateString('2026-02-29')).toBe(false);
+    expect(isValidDateString('2026-2-08')).toBe(false);
+    expect(() => startOfZonedDay('2026-02-29', 'UTC')).toThrow(/real date/i);
+  });
+
+  it('interprets timestamp strings in the requested timezone', () => {
+    expect(startOfZonedDay('2026-12-22T20:00:00Z', 'Asia/Kolkata').toISOString()).toBe('2026-12-22T18:30:00.000Z');
   });
 
   it('converts wall-clock time in a zone to the right UTC instant', () => {

@@ -1,8 +1,9 @@
 const prisma = require('../config/db');
 const AppError = require('../utils/AppError');
 const { buildQueueSnapshot } = require('../services/queue.service');
-const { startOfZonedDay, startOfNextZonedDay, localDateString, formatLocal } = require('../utils/timezone');
+const { formatLocal, isValidDateString, localDateString } = require('../utils/timezone');
 const appointmentsService = require('../services/appointments.service');
+const { getOrGenerateDaySlots } = require('../services/slots.service');
 
 /**
  * Every tool receives `ctx` (the authenticated user's id/role, taken from the
@@ -31,16 +32,11 @@ async function getAvailableSlots(ctx, args) {
   const { serviceId, date } = args;
   const service = await prisma.service.findUnique({ where: { id: serviceId }, include: { organization: true } });
   if (!service) return { error: 'Service not found' };
+  if (date && !isValidDateString(date)) return { error: 'Date must be a real date in YYYY-MM-DD format' };
 
   const timezone = service.organization.timezone;
   const now = new Date();
-  const day = startOfZonedDay(date || now, timezone);
-  const nextDay = startOfNextZonedDay(day, timezone);
-
-  const slots = await prisma.appointmentSlot.findMany({
-    where: { serviceId, startTime: { gte: day, lt: nextDay } },
-    orderBy: { startTime: 'asc' },
-  });
+  const { slots, day } = await getOrGenerateDaySlots(prisma, service, date, now);
 
   return {
     timezone,

@@ -4,6 +4,9 @@
   "private": true,
   "type": "commonjs",
   "main": "src/index.js",
+  "engines": {
+    "node": "^20.0.0 || >=22.0.0"
+  },
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
@@ -24,13 +27,17 @@
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
     "socket.io": "^4.7.5",
-    "uuid": "^9.0.1",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "jest": "^29.7.0",
     "nodemon": "^3.1.4",
     "prisma": "^5.20.0",
     "supertest": "^7.0.0"
+  },
+  "overrides": {
+    "nodemon": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
