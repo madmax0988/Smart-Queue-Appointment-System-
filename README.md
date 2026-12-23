@@ -132,8 +132,8 @@ LLM_MODEL=your-llm-provider-model-id
 **frontend/.env** (copy from `frontend/.env.example`):
 
 ```
-VITE_API_URL=http://localhost:4000/api
-VITE_SOCKET_URL=http://localhost:4000
+VITE_API_URL=http://127.0.0.1:4000/api
+VITE_SOCKET_URL=http://127.0.0.1:4000
 ```
 
 If `LLM_API_KEY` or `LLM_MODEL` is not set, every other feature works
@@ -180,12 +180,13 @@ npm run dev        # http://localhost:4000, requires DATABASE_URL reachable
 **Frontend** (from `frontend/`, in a separate terminal):
 ```bash
 npm install
-npm run dev        # http://localhost:5173
+npm run dev -- --host 127.0.0.1
 ```
 
-Open http://localhost:5173, register a customer account (or use the seeded
+Open http://127.0.0.1:5173, register a customer account (or use the seeded
 one), book an appointment, and open the same account in a second browser tab
-to watch the live queue update when staff calls the next token.
+to watch the live queue update when staff calls the next token. Keep the local
+frontend and API on the same hostname so the development refresh cookie is sent.
 
 ## 7. Testing
 
